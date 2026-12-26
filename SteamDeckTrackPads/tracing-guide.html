@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trackpad tracing guide</title>
+<style>
+  body { margin: 0 auto; padding: 20px; max-width: 1100px; background: #14171d; color: #eef0f4; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size: 24px; margin: 0; }
+  .warn { color: #ffd25a; font-weight: 600; margin: 4px 0 14px; }
+  /* Shows only the two photo panels of tracing-guide.png (1800x2146) */
+  .photo { display: block; aspect-ratio: 1800 / 970; background: url(tracing-guide.png) 0 11.9% / 100% auto; border-radius: 8px; }
+  .hint { color: #aab0bb; font-size: 14px; }
+  .row { display: grid; grid-template-columns: minmax(190px, 1.2fr) repeat(2, minmax(90px, .7fr)) minmax(130px, 1fr); gap: 10px; align-items: center; background: #1f232b; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+  .head { background: none; padding-bottom: 0; color: #aab0bb; font-size: 14px; }
+  .row b { display: block; }
+  .row small { color: #aab0bb; }
+  .gnd b { color: #46dc78 } .pwr b { color: #ff7070 } .sig b { color: #5aafff }
+  input, textarea { box-sizing: border-box; width: 100%; padding: 9px; font: inherit; color: inherit; background: #14171d; border: 1px solid #6b7280; border-radius: 6px; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid #ffd25a; }
+  #check { white-space: pre-line; min-height: 1.5em; margin: 14px 0; color: #ffd25a; }
+  button { padding: 10px 18px; font: inherit; font-weight: 600; background: #ffd25a; color: #14171d; border: 0; border-radius: 6px; cursor: pointer; }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr 1fr } .row > :first-child, .row > :last-child { grid-column: 1 / -1 } .head { display: none } }
+</style>
+<h1>Trackpad tracing guide</h1>
+<p class="warn">Pad unplugged, no power. Multimeter in beep mode.</p>
+<a class="photo" href="tracing-guide.png" role="img" aria-label="Annotated photos: chip pins to probe and connector contacts 1 to 12. Opens the full image."></a>
+<h2>Which pin is which, seen from each side</h2>
+<a href="pin-closeups.png"><img src="pin-closeups.png" style="width:100%;border-radius:8px" alt="Close-ups of the left, top and right sides of the chip with every pin numbered"></a>
+<p class="hint"><b>Each side has 12 pins.</b> Skip the odd-shaped metal at the corners (red X). Hold one probe on the chip pin and slide the other across contacts 1–12. Contact 1 is the end nearest the chip. Type every contact that beeps, for example <b>1, 3, 5</b>. Type <b>none</b> if nothing beeps. The photos show the right pad; check that the left one looks the same before you count its pins.</p>
+<form id="form">
+  <div class="row head"><span>Chip pin</span><span>Right pad</span><span>Left pad</span><span>Ohms / notes</span></div>
+</form>
+<p><label>Anything else you noticed<textarea id="other" rows="3"></textarea></label></p>
+<div id="check" role="status"></div>
+<button type="button" id="copy">Copy results</button> <span id="copied" role="status"></span>
+<textarea id="out" rows="10" readonly hidden aria-label="Results text"></textarea>
+<script>
+const rows = [
+  ['gnd2', 'gnd', '2  Ground', 'Beeps to pin 47 and one or more contacts'],
+  ['gnd47', 'gnd', '47  Ground', 'Same contacts as pin 2'],
+  ['pwr1', 'pwr', '1  Power', 'One or more contacts, never ground'],
+  ['pwr46', 'pwr', '46  Power', 'One or more contacts, never ground'],
+  ['clk', 'sig', '40  Clock', 'One contact'],
+  ['mosi', 'sig', '39  MOSI (data in)', 'One contact'],
+  ['miso', 'sig', '38  MISO (data out)', 'One contact'],
+  ['cs', 'sig', '35  Chip select', 'One contact'],
+  ['ready', 'sig', '41  Data ready', 'One contact'],
+];
+const $ = id => document.getElementById(id), KEY = 'pad-tracing';
+for (const [id, kind, name, expect] of rows) {
+  $('form').insertAdjacentHTML('beforeend', `<div class="row ${kind}"><span><b>${name}</b><small>${expect}</small></span>` +
+    [['R', 'right pad'], ['L', 'left pad'], ['N', 'notes']].map(([s, label]) => `<input id="${id}${s}" aria-label="Pin ${name}, ${label}" autocomplete="off">`).join('') + '</div>');
+}
+const fields = [...document.querySelectorAll('input'), $('other')];
+const nums = id => ($(id).value.match(/\d+/g) || []).map(Number);
+
+function check() {
+  const msgs = [];
+  for (const [s, pad] of [['R', 'Right'], ['L', 'Left']]) {
+    const used = {};
+    for (const [id, kind, name] of rows) {
+      const found = nums(id + s);
+      if (found.some(n => n < 1 || n > 12)) msgs.push(`${pad} pad, pin ${name}: contacts go from 1 to 12.`);
+      if (kind === 'sig' && found.length > 1) msgs.push(`${pad} pad, pin ${name}: expected only one contact. Try a finer needle.`);
+      for (const n of new Set(found)) (used[n] ??= []).push([kind, name]);
+    }
+    for (const [n, list] of Object.entries(used)) {
+      const kinds = new Set(list.map(x => x[0]));
+      if (kinds.has('gnd') && kinds.has('pwr')) msgs.push(`${pad} pad, contact ${n}: power and ground together. Recheck, and do not power this pad.`);
+      else if (kinds.size > 1 || (kinds.has('sig') && list.length > 1)) msgs.push(`${pad} pad, contact ${n} is on several pins: ${list.map(x => x[1]).join('; ')}. Recheck.`);
+    }
+  }
+  $('check').textContent = msgs.join('\n');
+}
+function results() {
+  return 'Trackpad tracing (contact 1 = nearest the chip)\n' + rows.map(([id, , name]) =>
+    `Pin ${name}: right = ${$(id + 'R').value || '-'} | left = ${$(id + 'L').value || '-'} | notes = ${$(id + 'N').value || '-'}`).join('\n') + `\nOther: ${$('other').value || '-'}`;
+}
+try { const saved = JSON.parse(localStorage.getItem(KEY)) || {}; for (const f of fields) f.value = saved[f.id] || ''; } catch {}
+document.addEventListener('input', () => {
+  try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(fields.map(f => [f.id, f.value])))); } catch {}
+  $('copied').textContent = ''; check();
+});
+$('form').addEventListener('submit', e => e.preventDefault());
+$('copy').addEventListener('click', async () => {
+  $('out').value = results(); $('out').hidden = false; $('out').select();
+  try { await navigator.clipboard.writeText($('out').value); $('copied').textContent = 'Copied. Paste it in the chat.'; }
+  catch { $('copied').textContent = document.execCommand('copy') ? 'Copied. Paste it in the chat.' : 'Press Ctrl+C to copy the text below.'; }
+});
+check();
+</script>
+</html>

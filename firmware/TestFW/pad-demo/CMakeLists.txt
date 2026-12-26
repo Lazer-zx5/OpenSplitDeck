@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20.0)
+
+# Pad wiring and position code come from the earlier tests, app.overlay adds the motor
+set(DTC_OVERLAY_FILE
+	${CMAKE_CURRENT_LIST_DIR}/../pad-test/app.overlay
+	${CMAKE_CURRENT_LIST_DIR}/../pad-position/faster-spi.overlay
+	${CMAKE_CURRENT_LIST_DIR}/app.overlay
+)
+list(APPEND DTS_ROOT ${CMAKE_CURRENT_LIST_DIR}/../pad-test)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+
+project(pad_demo)
+
+set(PAD ${CMAKE_CURRENT_LIST_DIR}/../pad-position/src)
+target_include_directories(app PRIVATE ${PAD})
+target_sources(app PRIVATE src/main.c ${PAD}/touchpad.c ${PAD}/position.c)

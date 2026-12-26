@@ -1,0 +1,3 @@
+&pad {
+	spi-max-frequency = <4000000>;
+};
