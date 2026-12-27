@@ -1,0 +1,12 @@
+/* This port idles high on D6, which would keep the motor's transistor on */
+&uart0 {
+	status = "disabled";
+};
+
+&gpio1 {
+	motor-off {
+		gpio-hog;
+		gpios = <11 GPIO_ACTIVE_HIGH>;	/* D6 */
+		output-low;
+	};
+};

@@ -5,10 +5,12 @@ set(DTC_OVERLAY_FILE
 	${CMAKE_CURRENT_LIST_DIR}/../pad-test/app.overlay
 	${CMAKE_CURRENT_LIST_DIR}/faster-spi.overlay
 )
-list(APPEND DTS_ROOT ${CMAKE_CURRENT_LIST_DIR}/../pad-test)
+list(APPEND DTS_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../trackpad)
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(pad_position)
 
-target_sources(app PRIVATE src/main.c src/touchpad.c src/position.c)
+set(PAD ${CMAKE_CURRENT_LIST_DIR}/../../trackpad/src)
+target_include_directories(app PRIVATE ${PAD})
+target_sources(app PRIVATE src/main.c ${PAD}/touchpad.c ${PAD}/position.c)

@@ -1,0 +1,14 @@
+{
+    "type": "process",
+    "from": "User",
+    "version": "2.9.0.74",
+    "name": "Pressure fixture 0.20mm P2S",
+    "print_settings_id": "Pressure fixture 0.20mm P2S",
+    "inherits": "0.20mm Standard @BBL P2S",
+    "wall_generator": "arachne",
+    "wall_loops": "4",
+    "sparse_infill_density": "40%",
+    "sparse_infill_pattern": "gyroid",
+    "outer_wall_speed": ["100", "100", "100"],
+    "brim_type": "no_brim"
+}

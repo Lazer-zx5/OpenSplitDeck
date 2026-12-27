@@ -1,0 +1,11 @@
+&pad {
+	electrode-gpios = <&xiao_d 4 GPIO_ACTIVE_HIGH>,	/* A */
+			  <&xiao_d 5 GPIO_ACTIVE_HIGH>;	/* B */
+};
+
+/ {
+	pad-motor {
+		compatible = "opensplitdeck,pad-motor";
+		gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;	/* D6: see SteamDeckTrackPads/motor-wiring.png */
+	};
+};

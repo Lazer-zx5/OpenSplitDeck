@@ -7,6 +7,6 @@ It prints one line per scan over USB: `x y` (0 to 1023, left to right and top to
 2. Keep fingers off for the first second after it starts: that is when it learns the untouched readings.
 3. `python view.py` draws the position (needs `pyserial`). Any serial monitor works too.
 
-To use the pad in other firmware, take `src/touchpad.*` and `src/position.*`, plus the `pad` node and SPI pins from `../pad-test/app.overlay` and its binding.
+To use the pad in other firmware, take [`firmware/trackpad`](../../trackpad/README.md), which also holds the position code used here.
 
 Build: nRF Connect SDK v3.2.2, board `xiao_ble/nrf52840`.

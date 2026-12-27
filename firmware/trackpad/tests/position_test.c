@@ -1,4 +1,4 @@
-/* Checks position.c on the PC: gcc -Wall -Isrc position_test.c src/position.c -lm -o t && ./t */
+/* Checks position.c on the PC: gcc -Wall -I../src position_test.c ../src/position.c -lm -o t && ./t */
 #include "position.h"
 
 #include <assert.h>

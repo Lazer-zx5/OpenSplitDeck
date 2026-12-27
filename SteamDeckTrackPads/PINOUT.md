@@ -34,7 +34,7 @@ Registers 00-06: `20 00 00 20 8F 5A 20`. This confirms contacts 1, 2, 3, 5, 6 an
 | 0, 1, 2, 3 | connected to something, purpose unknown |
 | 11-15, 17-20, 24-26 | look unconnected |
 
-2026-12-26: `firmware/TestFW/pad-position` works out the finger position on the XIAO itself: 86 readings a second at 4 MHz SPI, no errors in about 55 seconds of use. `position_smooth` drops single bad readings and smooths by speed (One Euro filter, about 30 ms of delay in a slide). Bad readings come in bursts of 1 to 5 and are about 5 times as common with a finger on the pad, so electrical noise is suspected, not confirmed.
+2026-12-26: `firmware/TestFW/pad-position` (its code is now in `firmware/trackpad`) works out the finger position on the XIAO itself: 86 readings a second at 4 MHz SPI, no errors in about 55 seconds of use. `position_smooth` drops single bad readings and smooths by speed (One Euro filter, about 30 ms of delay in a slide). Bad readings come in bursts of 1 to 5 and are about 5 times as common with a finger on the pad, so electrical noise is suspected, not confirmed.
 
 The chip can answer one or more measurements late if a result is left unread. A finger in the middle then shows at the edges. Reading the results away before every measurement prevents it (reproduced and fixed 2026-12-26, now 82 readings a second). 114 readings a second was the sign of late answers.
 
@@ -63,3 +63,28 @@ Repeated 2026-12-26 with the late-answer fix and the new touch limits, 82 readin
 The motor shared the pad's 3V3 supply in these runs; whether that causes the false touches is not tested.
 
 iFixit calls the Steam Deck LCD's touchpad motor a "voice coil", like a speaker (ifixit.com/News/57101). The driver chip is not named in any source found. Open-source firmware for the 2026 Steam Controller (github.com/mwdmwd/sc26re) plays its touchpad haptics as a 4 kHz audio-like signal over PWM. A small speaker amplifier is therefore probably a closer match than an LRA driver such as the DRV2605L.
+
+## Pressure sensing (right pad)
+
+Two parts. The XIAO alone reads pressure from them (`firmware/TestFW/pad-press`, 2026-12-26):
+
+- **Orange plate** on the spring frame: all 4 cable contacts are joined together and to ground (user's measurement, 2026-12-26).
+- **Pressure board** DAF7ASS14E1 rev E: two electrodes on the snake side, a mesh behind them, no chip. The outer connector contacts go to the two electrodes and the middle two to the mesh (user's measurement, `pressure-board.png`). Neither electrode touches the mesh or the plate, also when pressed.
+
+Pressing moves the grounded plate closer to the electrodes. The XIAO steps one electrode and measures how much reaches the other.
+Two guided runs in the printed fixture, noise about 0.02 per reading at 100 readings/s:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Not touched | 53.08 % | 53.08 % |
+| Finger resting | -0.04 | -0.04 |
+| Gentle press, plastic | -0.13 | -0.17 |
+| Firm press, plastic | -2.24 | -1.23 |
+
+After every press it came back to within 0.01. The press force was not measured. Not tested: with touch reading or the motor running, corners, real force in grams.
+A to B jumps about once a second (cause unknown), B to A does not.
+While the ADC has a pin selected, that pin cannot drive or read digitally, so deselect it between samples.
+
+2026-12-26: `firmware/trackpad` reads touch and pressure one after the other and plays haptics at the same time, 70 readings a second on the XIAO. Untouched for 5 s: no false touches or clicks. The motor pin was read back: off when idle, and off again after each tick and click.
+
+Holding the assembly, user recording of 2026-12-26 (changes in 0.001 % of the step, B to A / A to B): finger clicks on the table mostly 160 to 300 / 140 to 260, in the hand 220 to 480 / 310 to 600, a hand on the wires 480 to 1550 / 60 to 440. A press moves both directions about equally, a hand on the wires mostly B to A. `firmware/trackpad` uses that and takes the reading just before each touch as zero. On that recording it removes 17 of 22 clicks caused by the wires. The wires to D4 and D5 need to be short and shielded in the final design.

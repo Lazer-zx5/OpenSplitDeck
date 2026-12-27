@@ -1,0 +1,7 @@
+config TRACKPAD
+	bool "Steam Deck trackpad: touch, pressure and haptics"
+	depends on DT_HAS_CIRQUE_1CA037_ENABLED
+	select SPI
+	select NRFX_PWM
+	select FPU
+	select FPU_SHARING

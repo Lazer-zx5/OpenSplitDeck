@@ -1,5 +1,0 @@
-description: Cirque 1CA037 (Rushmore) touch front end
-
-compatible: "cirque,1ca037"
-
-include: spi-device.yaml

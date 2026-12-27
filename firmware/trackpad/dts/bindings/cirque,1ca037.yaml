@@ -1,0 +1,10 @@
+description: Cirque 1CA037 (Rushmore) touch front end
+
+compatible: "cirque,1ca037"
+
+include: spi-device.yaml
+
+properties:
+  electrode-gpios:
+    type: phandle-array
+    description: Electrodes A and B of the pressure board, both on analog pins (P0.02..05, P0.28..31)

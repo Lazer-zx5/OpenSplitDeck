@@ -1,0 +1,9 @@
+description: Trackpad vibration motor behind one switching transistor, driven by PWM1
+
+compatible: "opensplitdeck,pad-motor"
+
+properties:
+  gpios:
+    type: phandle-array
+    required: true
+    description: Pin that switches the transistor, high is on
