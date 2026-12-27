@@ -3,6 +3,7 @@
 #include "rules.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 static struct trackpad_settings settings = TRACKPAD_DEFAULTS;
@@ -13,10 +14,11 @@ static int clicks;
 static float wire; /* same, by a hand on one of the wires */
 static float hand; /* change of the sensor by something other than a press */
 
-int haptics_play(const struct haptics_effect *effect)
+int haptics_play(enum pad_side side, const struct haptics_effect *effect)
 {
-	ticks += effect->type == HAPTICS_TICK && effect->gain_db == 2;
-	clicks += effect->type == HAPTICS_CLICK && effect->gain_db == 6;
+	assert(side == PAD_RIGHT);
+	ticks += effect->type == HAPTICS_TICK;
+	clicks += effect->type == HAPTICS_CLICK;
 	return 0;
 }
 
@@ -32,7 +34,7 @@ static int slide(int count)
 {
 	int moved = 0;
 
-	r = (struct rules){ 0 };
+	r = (struct rules){ .side = PAD_RIGHT };
 	ticks = 0;
 	for (int i = 0; i <= count; i++) {
 		reading(true, -32000 + 64000 * i / count, 0, 0);
@@ -62,6 +64,8 @@ static void hold(float press, int count)
 
 int main(void)
 {
+	float low;
+	float high;
 	int moved;
 
 	/* Slow slide: a tick every 4 moves of just over 1500, all of the travel reaches the cursor */
@@ -81,7 +85,7 @@ int main(void)
 	assert(out.mouse_x == 0);
 
 	/* Shaking neither ticks nor glides */
-	r = (struct rules){ 0 };
+	r = (struct rules){ .side = PAD_RIGHT };
 	ticks = 0;
 	for (int i = 0; i < 200; i++) {
 		reading(true, i % 2 * 1400, 0, 0);
@@ -89,7 +93,7 @@ int main(void)
 	assert(ticks == 0 && lift() == 0);
 
 	/* Clicks above 48 %, ends below 32 %, with a haptic click at both */
-	r = (struct rules){ 0 };
+	r = (struct rules){ .side = PAD_RIGHT };
 	reading(false, 0, 0, 0);
 	hold(480 * (0.05f + 0.9f * 0.45f), 15);
 	assert(!out.clicked && clicks == 0);
@@ -141,8 +145,52 @@ int main(void)
 	}
 	assert(clicks == 8);
 
+	/* Fast clicks, 6 a second: each counts and ends */
+	r = (struct rules){ .side = PAD_RIGHT };
+	hand = 0;
+	clicks = 0;
+	hold(0, 5);
+	for (int i = 0; i < 10; i++) {
+		for (int k = 0; k < 11; k++) {
+			reading(true, 0, 0, k < 6 ? 340 * sinf(k * 0.6f) : 0);
+		}
+	}
+	assert(clicks == 20);
+
+	/* A plastic object clicks only with the setting, and a weight does not fade */
+	for (int i = 0; i < 300; i++) {
+		reading(false, 0, 0, 300);
+	}
+	assert(!out.clicked && out.pressure == 0);
+	settings.press_without_touch = true;
+	reading(false, 0, 0, 0); /* zero is taken here */
+	for (int i = 0; i < 1500; i++) {
+		reading(false, 0, 0, 300);
+	}
+	assert(out.clicked && !out.touched && out.pressure > 32767 * 0.6f);
+	for (int i = 0; i < 20; i++) {
+		reading(false, 0, 0, 0);
+	}
+	assert(!out.clicked && out.pressure == 0);
+	for (int i = 0; i < 1500; i++) {
+		reading(false, 0, 0, 100);
+	}
+	assert(!out.clicked && out.pressure > 32767 * 0.15f);
+	/* Flicker of the sensor hardly shows on a steady weight */
+	low = high = out.pressure;
+	for (int i = 0; i < 300; i++) {
+		reading(false, 0, 0, i % 2 ? 110 : 90);
+		low = fminf(low, out.pressure);
+		high = fmaxf(high, out.pressure);
+	}
+	assert(high - low < 32767 * 0.01f);
+	settings.press_without_touch = false;
+	reading(false, 0, 0, 100);
+	assert(out.pressure == 0);
+	clicks = 8;
+
 	/* Turned clockwise, the top edge becomes the right one, and the cursor follows */
-	r = (struct rules){ 0 };
+	r = (struct rules){ .side = PAD_RIGHT };
 	settings.quarter_turns = 1;
 	reading(true, 0, 0, 0);
 	reading(true, 100, 6400, 0);

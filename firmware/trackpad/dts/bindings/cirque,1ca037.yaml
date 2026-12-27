@@ -1,10 +1,15 @@
-description: Cirque 1CA037 (Rushmore) touch front end
+description: Steam Deck trackpad with a Cirque 1CA037 (Rushmore) touch front end
 
 compatible: "cirque,1ca037"
 
 include: spi-device.yaml
 
 properties:
+  side:
+    type: string
+    required: true
+    enum: ["left", "right"]
+    description: Which pad this is. At most one of each.
   electrode-gpios:
     type: phandle-array
     description: Electrodes A and B of the pressure board, both on analog pins (P0.02..05, P0.28..31)

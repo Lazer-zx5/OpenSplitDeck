@@ -1,5 +1,6 @@
 #include "trackpad.h"
 #include "haptics.h"
+#include "haptics_output.h"
 #include "position.h"
 #include "pressure.h"
 #include "rules.h"
@@ -9,35 +10,60 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-/* shortcut: one pad per chip, put this into a struct if one board must read both pads */
-static struct trackpad_settings settings = TRACKPAD_DEFAULTS;
-static struct rules rules;
-static int64_t read_at;
+#define LONGEST_MS 100 /* no reading for longer than this is a pause, not a slow movement */
 
-int trackpad_configure(const struct trackpad_settings *new)
+static struct {
+	struct trackpad_settings settings;
+	struct rules rules;
+	int wait;
+	float share[2]; /* last good pressure readings */
+	int64_t read_at;
+} pads[PAD_SIDES] = {
+	[PAD_LEFT] = { .settings = TRACKPAD_LEFT_DEFAULTS },
+	[PAD_RIGHT] = { .settings = TRACKPAD_DEFAULTS },
+};
+
+int trackpad_configure(enum pad_side side, const struct trackpad_settings *new)
 {
 	if (!IN_RANGE(new->click_pressure, -1, 100) || new->mouse_divisor == 0 ||
 	    new->full_press == 0 || new->quarter_turns > 3) {
 		return -EINVAL;
 	}
-	settings = *new;
+	pads[side].settings = *new;
 	return 0;
 }
 
-int trackpad_init(void)
+static void forget(enum pad_side side)
+{
+	pads[side].rules = (struct rules){ .side = side };
+	pads[side].wait = 0;
+}
+
+int trackpad_init(enum pad_side side)
 {
 	int err;
 
-	err = haptics_init(); /* first, so the motor is off even if the rest fails */
+	err = haptics_init(side); /* first, so the motor is off even if the rest fails */
 	if (err == 0) {
-		err = touchpad_init();
+		err = touchpad_init(side);
 	}
 	if (err == 0) {
-		err = pressure_init();
+		err = pressure_init(side);
 	}
-	rules = (struct rules){ 0 };
-	read_at = k_uptime_get();
+	forget(side);
+	pads[side].read_at = k_uptime_get();
 	return err;
+}
+
+int trackpad_sleep(enum pad_side side)
+{
+	const struct haptics_effect stop = { .type = HAPTICS_STOP };
+
+	if (haptics_play(side, &stop) == 0) {
+		haptics_output_finish(side);
+	}
+	forget(side); /* how the pad is held may change meanwhile */
+	return touchpad_sleep(side);
 }
 
 static int to_axis(uint16_t position)
@@ -45,27 +71,31 @@ static int to_axis(uint16_t position)
 	return position * 2 * INT16_MAX / PAD_MAX - INT16_MAX;
 }
 
-int trackpad_read(struct trackpad_state *state)
+int trackpad_read(enum pad_side side, struct trackpad_state *state)
 {
 	bool seen;
+	bool touched;
 	uint16_t x = 0;
 	uint16_t y = 0;
-	float share[2];
+	float *const share = pads[side].share;
+	int64_t elapsed_ms;
 	int err;
 
 	/* One after the other: the touch chip is quiet while the pressure is measured. */
-	err = touchpad_read(&seen, &x, &y);
-	if (err == 0) {
-		err = pressure_read(false, &share[0]);
-	}
-	if (err == 0) {
-		err = pressure_read(true, &share[1]);
+	err = touchpad_read(side, &seen, &x, &y);
+	for (int i = 0; i < 2 && err == 0; i++) {
+		err = pressure_read(side, i == 1, &share[i]);
+		if (err == -EAGAIN) {
+			err = 0; /* noise: the last good reading stays */
+		}
 	}
 	if (err != 0) {
 		return err;
 	}
-	rules_update(&rules, &settings, seen, position_confirm(seen, haptics_active()), to_axis(x),
-		     -to_axis(y), share, (int)k_uptime_delta(&read_at), state);
+	elapsed_ms = k_uptime_delta(&pads[side].read_at); /* not inside MIN, which runs it twice */
+	touched = position_confirm(&pads[side].wait, seen, haptics_active(side));
+	rules_update(&pads[side].rules, &pads[side].settings, seen, touched, to_axis(x),
+		     -to_axis(y), share, (int)MIN(elapsed_ms, LONGEST_MS), state);
 	state->raw_press[0] = (int32_t)share[0];
 	state->raw_press[1] = (int32_t)share[1];
 	return 0;

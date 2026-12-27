@@ -26,7 +26,6 @@
 #define REST_CUTOFF  3.0f
 #define SPEED_CUTOFF 0.01f
 #define SPEED_SMOOTH 1.0f /* cutoff in Hz for the speed itself */
-#define READINGS_HZ  83.0f
 
 /* The longest false touch while buzzing lasted 4 readings, of 20 recorded. */
 #define MOTOR_TOUCH_READINGS 5
@@ -59,11 +58,11 @@ static uint16_t centre(const int32_t *profile, int count, int peak)
 }
 
 /* shortcut: follows the strongest touch only, revisit if two fingers must be told apart. */
-bool position_find(const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x, uint16_t *y)
+bool position_find(struct position *p, const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x,
+		   uint16_t *y)
 {
 	int32_t row_profile[PAD_ROWS] = { 0 };
 	int32_t col_profile[PAD_COLS] = { 0 };
-	static bool touched;
 	int row = 0;
 	int col = 0;
 
@@ -75,8 +74,8 @@ bool position_find(const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x, uint16_t
 			}
 		}
 	}
-	touched = drop[row][col] >= (touched ? RELEASE_DROP : TOUCH_DROP);
-	if (!touched) {
+	p->touched = drop[row][col] >= (p->touched ? RELEASE_DROP : TOUCH_DROP);
+	if (!p->touched) {
 		return false;
 	}
 
@@ -112,65 +111,56 @@ static int middle_of(const int v[3])
 	return max_int(min_int(v[0], v[1]), min_int(max_int(v[0], v[1]), v[2]));
 }
 
-/* Share of the remaining distance a low-pass filter covers per reading */
-static float follow(float cutoff)
+/* Share of the remaining distance a low-pass filter covers in this time */
+static float follow(float cutoff, float seconds)
 {
-	return 1.0f / (1.0f + READINGS_HZ / (2.0f * 3.14159f * cutoff));
+	return 1.0f / (1.0f + 1.0f / (2.0f * 3.14159f * cutoff * seconds));
 }
 
 /* One Euro filter behind a median of three: steady at rest, quick when the finger moves. */
-void position_smooth(bool touched, uint16_t *x, uint16_t *y)
+void position_smooth(struct position *p, bool touched, int elapsed_ms, uint16_t *x, uint16_t *y)
 {
-	static bool was_touched;
-	static int recent[2][3];
-	static int next;
-	static float last[2];
-	static float speed[2];
-	static float shown[2];
+	const float seconds = max_int(1, min_int(100, elapsed_ms)) / 1000.0f;
 	uint16_t *const axis[2] = { x, y };
 	float share;
 
 	if (!touched) {
-		was_touched = false;
+		p->smoothing = false;
 		return;
 	}
 	for (int i = 0; i < 2; i++) {
 		float middle;
 
-		if (!was_touched) {
-			recent[i][0] = recent[i][1] = recent[i][2] = *axis[i];
-			last[i] = shown[i] = *axis[i];
-			speed[i] = 0.0f;
+		if (!p->smoothing) {
+			p->recent[i][0] = p->recent[i][1] = p->recent[i][2] = *axis[i];
+			p->last[i] = p->shown[i] = *axis[i];
+			p->speed[i] = 0.0f;
 		}
-		recent[i][next] = *axis[i];
-		middle = middle_of(recent[i]);
-		speed[i] += follow(SPEED_SMOOTH) * ((middle - last[i]) * READINGS_HZ - speed[i]);
-		last[i] = middle;
+		p->recent[i][p->next] = *axis[i];
+		middle = middle_of(p->recent[i]);
+		p->speed[i] += follow(SPEED_SMOOTH, seconds) *
+			       ((middle - p->last[i]) / seconds - p->speed[i]);
+		p->last[i] = middle;
 	}
-	was_touched = true;
-	next = (next + 1) % 3;
+	p->smoothing = true;
+	p->next = (p->next + 1) % 3;
 
-	share = follow(REST_CUTOFF +
-		       SPEED_CUTOFF * sqrtf(speed[0] * speed[0] + speed[1] * speed[1]));
+	share = follow(REST_CUTOFF + SPEED_CUTOFF * hypotf(p->speed[0], p->speed[1]), seconds);
 	for (int i = 0; i < 2; i++) {
-		shown[i] += share * (last[i] - shown[i]);
-		*axis[i] = (uint16_t)(shown[i] + 0.5f);
+		p->shown[i] += share * (p->last[i] - p->shown[i]);
+		*axis[i] = (uint16_t)(p->shown[i] + 0.5f);
 	}
 }
 
-bool position_confirm(bool touched, bool motor_on)
+bool position_confirm(int *wait, bool touched, bool motor_on)
 {
-	static int wait = -1; /* readings until the touch counts, -1 when nothing touches */
-
+	/* 0 when nothing touches, otherwise 1 more than the readings until the touch counts */
 	if (!touched) {
-		wait = -1;
-		return false;
+		*wait = 0;
+	} else if (*wait == 0) {
+		*wait = motor_on ? MOTOR_TOUCH_READINGS : TOUCH_READINGS;
+	} else if (*wait > 1) {
+		(*wait)--;
 	}
-	if (wait < 0) {
-		wait = motor_on ? MOTOR_TOUCH_READINGS : TOUCH_READINGS;
-	}
-	if (wait > 0) {
-		wait--;
-	}
-	return wait == 0;
+	return *wait == 1;
 }

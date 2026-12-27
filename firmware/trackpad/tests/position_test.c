@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <stdio.h>
 
+static struct position pad;
+
 /* A round touch centred on a crossing */
 static bool touch(int row, int col, uint16_t *x, uint16_t *y)
 {
@@ -16,7 +18,7 @@ static bool touch(int row, int col, uint16_t *x, uint16_t *y)
 			drop[r][c] = d2 == 0 ? 2500 : d2 <= 2 ? 900 : -300;
 		}
 	}
-	return position_find(drop, x, y);
+	return position_find(&pad, drop, x, y);
 }
 
 /* Feeds one touched reading to the smoothing and returns the x it reports */
@@ -24,7 +26,21 @@ static int filtered(uint16_t x)
 {
 	uint16_t y = 500;
 
-	position_smooth(true, &x, &y);
+	position_smooth(&pad, true, 12, &x, &y);
+	return x;
+}
+
+/* A finger jumps from 0 to 100: where the shown position is after this many readings */
+static int after(int readings, int elapsed_ms)
+{
+	struct position p = { 0 };
+	uint16_t x = 0, y = 0;
+
+	position_smooth(&p, true, elapsed_ms, &x, &y);
+	while (readings--) {
+		x = y = 100;
+		position_smooth(&p, true, elapsed_ms, &x, &y);
+	}
 	return x;
 }
 
@@ -34,7 +50,7 @@ static bool peak(int32_t value)
 	const int32_t drop[PAD_ROWS][PAD_COLS] = { [3] = { [3] = value } };
 	uint16_t x, y;
 
-	return position_find(drop, &x, &y);
+	return position_find(&pad, drop, &x, &y);
 }
 
 /* A finger lowered over this many readings, down to a drop of 2000, held for 10 more */
@@ -74,9 +90,10 @@ static bool rest_recovers(void)
 int main(void)
 {
 	const int32_t untouched[PAD_ROWS][PAD_COLS] = { { 500, -700 } };
+	int wait = 0;
 	uint16_t x, y;
 
-	assert(!position_find(untouched, &x, &y));
+	assert(!position_find(&pad, untouched, &x, &y));
 	assert(touch(0, 0, &x, &y) && x > 950 && y > 950); /* both axes run backwards */
 	assert(touch(7, 7, &x, &y) && x < 80 && y < 80);
 	assert(touch(0, 7, &x, &y) && x > 950 && y < 80);
@@ -94,17 +111,21 @@ int main(void)
 	assert(x == 500);              /* until it arrives */
 	filtered(510);
 	assert(filtered(510) < 505);   /* small movements are smoothed */
-	position_smooth(false, &x, &y);
+	position_smooth(&pad, false, 12, &x, &y);
 	assert(filtered(20) == 20);   /* lifting and touching elsewhere is not a jump */
 
-	assert(!position_confirm(true, false)); /* a single reading is not a touch */
-	assert(position_confirm(true, false));
-	assert(position_confirm(true, true));   /* a touch is not lost when a buzz starts */
-	assert(!position_confirm(false, true));
+	/* As quick with half the readings, which is what two pads get */
+	assert(after(16, 12) > 60 && after(16, 12) - after(8, 24) < 8);
+	assert(after(8, 24) - after(16, 12) < 8);
+
+	assert(!position_confirm(&wait, true, false)); /* a single reading is not a touch */
+	assert(position_confirm(&wait, true, false));
+	assert(position_confirm(&wait, true, true));   /* a touch is not lost when a buzz starts */
+	assert(!position_confirm(&wait, false, true));
 	for (int i = 0; i < 4; i++) {
-		assert(!position_confirm(true, i < 2)); /* also when the buzz ends meanwhile */
+		assert(!position_confirm(&wait, true, i < 2)); /* also when the buzz ends meanwhile */
 	}
-	assert(position_confirm(true, false));
+	assert(position_confirm(&wait, true, false));
 
 	assert(seen_after(0) && seen_after(8 * 83)); /* fast and very slow fingers */
 	assert(!peak(500));  /* hovering */

@@ -8,11 +8,23 @@
 #define PAD_COLS 8
 #define PAD_MAX  1023
 
+/* What one pad remembers between readings. Starts as zeros. */
+struct position {
+	bool touched;
+	bool smoothing;
+	int recent[2][3];
+	int next;
+	float last[2];
+	float speed[2];
+	float shown[2];
+};
+
 /*
  * Finger position from how far each crossing dropped below its untouched reading.
  * x runs left to right and y top to bottom, 0..PAD_MAX. Returns false when nothing touches.
  */
-bool position_find(const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x, uint16_t *y);
+bool position_find(struct position *p, const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x,
+		   uint16_t *y);
 
 /* Untouched readings are kept times 1 << REST_SHIFT, so slow changes are not rounded away. */
 #define REST_SHIFT 10
@@ -21,15 +33,16 @@ bool position_find(const int32_t drop[PAD_ROWS][PAD_COLS], uint16_t *x, uint16_t
 void position_learn_rest(int32_t rest[PAD_ROWS][PAD_COLS], const int32_t drop[PAD_ROWS][PAD_COLS]);
 
 /*
- * Steadies the position. Call once per reading, touched or not. Single bad readings are dropped
+ * Steadies the position. Call once per reading, touched or not, elapsed_ms after the last. Single bad readings are dropped
  * and shaking is smoothed, less so the faster the finger moves. Delays a slide by about 30 ms.
  */
-void position_smooth(bool touched, uint16_t *x, uint16_t *y);
+void position_smooth(struct position *p, bool touched, int elapsed_ms, uint16_t *x, uint16_t *y);
 
 /*
  * Hides short false touches caused by the vibration motor. Call once per reading. A touch that
- * begins while the motor runs must last longer than others before it counts.
+ * begins while the motor runs must last longer than others before it counts. `wait` is one per pad
+ * and starts at 0.
  */
-bool position_confirm(bool touched, bool motor_on);
+bool position_confirm(int *wait, bool touched, bool motor_on);
 
 #endif

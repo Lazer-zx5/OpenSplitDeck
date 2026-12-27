@@ -1,8 +1,9 @@
-/* Steam Deck right trackpad: Cirque 1CA037 over SPI. Registers: Cirque IC-DS-110811. */
+/* Steam Deck trackpad: Cirque 1CA037 over SPI. Registers: Cirque IC-DS-110811. */
 #include "touchpad.h"
 #include "position.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <zephyr/drivers/spi.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
@@ -27,36 +28,49 @@
 #define MEASURE_TIMEOUT_MS 10
 #define BASELINE_SCANS     32
 
-/* Chip lines in physical order, see SteamDeckTrackPads/PINOUT.md */
+/*
+ * Chip lines in physical order, see SteamDeckTrackPads/PINOUT.md
+ * shortcut: traced on the right pad only, needs a table per side if the left pad differs
+ */
 static const uint8_t rows[PAD_ROWS] = { 4, 5, 6, 7, 8, 9, 10, 16 };
 static const uint8_t cols[PAD_COLS] = { 21, 22, 23, 27, 28, 29, 30, 31 };
 
-static const struct spi_dt_spec bus =
-	SPI_DT_SPEC_GET(DT_NODELABEL(pad), SPI_WORD_SET(8) | SPI_TRANSFER_MSB, 2);
+#define BUS(node)                                                                                  \
+	[DT_ENUM_IDX(node, side)] = SPI_DT_SPEC_GET(node, SPI_WORD_SET(8) | SPI_TRANSFER_MSB, 2),
 
-/* Untouched readings, times 1 << REST_SHIFT */
-static int32_t baseline[PAD_ROWS][PAD_COLS];
+static const struct spi_dt_spec buses[PAD_SIDES] = { DT_FOREACH_STATUS_OKAY(cirque_1ca037, BUS) };
 
-static int transfer(const uint8_t *tx, uint8_t *rx, size_t len)
+static struct {
+	/* Untouched readings, times 1 << REST_SHIFT */
+	int32_t baseline[PAD_ROWS][PAD_COLS];
+	struct position position;
+	int64_t read_at;
+} pads[PAD_SIDES];
+
+static int transfer(enum pad_side side, const uint8_t *tx, uint8_t *rx, size_t len)
 {
 	const struct spi_buf tx_buf = { .buf = (void *)tx, .len = len };
 	const struct spi_buf rx_buf = { .buf = rx, .len = len };
 	const struct spi_buf_set tx_set = { .buffers = &tx_buf, .count = 1 };
 	const struct spi_buf_set rx_set = { .buffers = &rx_buf, .count = 1 };
 
-	return spi_transceive_dt(&bus, &tx_set, &rx_set);
+	if (buses[side].bus == NULL) {
+		return -ENODEV; /* not in the devicetree */
+	}
+	return spi_transceive_dt(&buses[side], &tx_set, &rx_set);
 }
 
 /* Reads len registers; the first received byte is not data, so rx needs len + 1 bytes. */
-static int read_regs(uint8_t reg, uint8_t *rx, size_t len)
+static int read_regs(enum pad_side side, uint8_t reg, uint8_t *rx, size_t len)
 {
 	const uint8_t tx[1 + RESULT_BYTES] = { reg << 1 };
 
-	return transfer(tx, rx, len + 1);
+	return transfer(side, tx, rx, len + 1);
 }
 
 /* Toggles one row and measures how strongly four columns pick it up. */
-static int measure(uint8_t row, const uint8_t sense[ADC_COUNT], int32_t out[ADC_COUNT])
+static int measure(enum pad_side side, uint8_t row, const uint8_t sense[ADC_COUNT],
+		   int32_t out[ADC_COUNT])
 {
 	uint8_t tx[2 + CONFIG_BYTES] = {
 		(REG_CONFIG << 1) | 1, /* read control byte, with the write bit */
@@ -88,11 +102,11 @@ static int measure(uint8_t row, const uint8_t sense[ADC_COUNT], int32_t out[ADC_
 	 * Clear any unread result first. Otherwise the chip answers with the previous measurement
 	 * from then on, which puts a finger in the middle at the edges.
 	 */
-	err = read_regs(REG_RESULTS, results, RESULT_BYTES);
+	err = read_regs(side, REG_RESULTS, results, RESULT_BYTES);
 	if (err != 0) {
 		return err;
 	}
-	err = transfer(tx, rx, sizeof(tx));
+	err = transfer(side, tx, rx, sizeof(tx));
 	if (err != 0) {
 		return err;
 	}
@@ -103,13 +117,13 @@ static int measure(uint8_t row, const uint8_t sense[ADC_COUNT], int32_t out[ADC_
 		if (k_uptime_get() > deadline) {
 			return -ETIMEDOUT;
 		}
-		err = read_regs(REG_ADCONTROL, rx, 1);
+		err = read_regs(side, REG_ADCONTROL, rx, 1);
 		if (err != 0) {
 			return err;
 		}
 	} while (!(rx[1] & AD_RESULTS_UPDATED));
 
-	err = read_regs(REG_RESULTS, results, RESULT_BYTES);
+	err = read_regs(side, REG_RESULTS, results, RESULT_BYTES);
 	if (err != 0) {
 		return err;
 	}
@@ -119,11 +133,11 @@ static int measure(uint8_t row, const uint8_t sense[ADC_COUNT], int32_t out[ADC_
 	return 0;
 }
 
-static int scan(int32_t out[PAD_ROWS][PAD_COLS])
+static int scan(enum pad_side side, int32_t out[PAD_ROWS][PAD_COLS])
 {
 	for (int r = 0; r < PAD_ROWS; r++) {
 		for (int c = 0; c < PAD_COLS; c += ADC_COUNT) {
-			int err = measure(rows[r], &cols[c], &out[r][c]);
+			int err = measure(side, rows[r], &cols[c], &out[r][c]);
 
 			if (err != 0) {
 				return err;
@@ -133,17 +147,17 @@ static int scan(int32_t out[PAD_ROWS][PAD_COLS])
 	return 0;
 }
 
-int touchpad_init(void)
+int touchpad_init(enum pad_side side)
 {
 	int32_t reading[PAD_ROWS][PAD_COLS];
 	int32_t sum[PAD_ROWS][PAD_COLS] = { 0 };
 	uint8_t rx[2];
 	int err;
 
-	if (!spi_is_ready_dt(&bus)) {
+	if (buses[side].bus == NULL || !spi_is_ready_dt(&buses[side])) {
 		return -ENODEV;
 	}
-	err = read_regs(REG_VERSION, rx, 1);
+	err = read_regs(side, REG_VERSION, rx, 1);
 	if (err != 0) {
 		return err;
 	}
@@ -155,7 +169,7 @@ int touchpad_init(void)
 	k_msleep(MEASURE_TIMEOUT_MS);
 
 	for (int i = 0; i < BASELINE_SCANS; i++) {
-		err = scan(reading);
+		err = scan(side, reading);
 		if (err != 0) {
 			return err;
 		}
@@ -167,30 +181,42 @@ int touchpad_init(void)
 	}
 	for (int r = 0; r < PAD_ROWS; r++) {
 		for (int c = 0; c < PAD_COLS; c++) {
-			baseline[r][c] = sum[r][c] / BASELINE_SCANS * (int32_t)BIT(REST_SHIFT);
+			pads[side].baseline[r][c] = sum[r][c] / BASELINE_SCANS * (int32_t)BIT(REST_SHIFT);
 		}
 	}
 	return 0;
 }
 
-int touchpad_read(bool *touched, uint16_t *x, uint16_t *y)
+int touchpad_read(enum pad_side side, bool *touched, uint16_t *x, uint16_t *y)
 {
 	int32_t drop[PAD_ROWS][PAD_COLS];
-	int err = scan(drop);
+	int64_t elapsed_ms;
+	int err = scan(side, drop);
 
 	if (err != 0) {
 		return err;
 	}
 	for (int r = 0; r < PAD_ROWS; r++) {
 		for (int c = 0; c < PAD_COLS; c++) {
-			drop[r][c] = baseline[r][c] / (int32_t)BIT(REST_SHIFT) - drop[r][c];
+			drop[r][c] = pads[side].baseline[r][c] / (int32_t)BIT(REST_SHIFT) -
+				     drop[r][c];
 		}
 	}
 
-	*touched = position_find(drop, x, y);
-	position_smooth(*touched, x, y);
+	elapsed_ms = k_uptime_delta(&pads[side].read_at); /* not inside MIN, which runs it twice */
+	*touched = position_find(&pads[side].position, drop, x, y);
+	position_smooth(&pads[side].position, *touched,
+			(int)MIN(elapsed_ms, INT_MAX), x, y);
 	if (!*touched) {
-		position_learn_rest(baseline, drop);
+		position_learn_rest(pads[side].baseline, drop);
 	}
 	return 0;
+}
+
+int touchpad_sleep(enum pad_side side)
+{
+	const uint8_t tx[] = { (REG_ADCONTROL << 1) | 1, REG_ADCONTROL << 1, 0 };
+	uint8_t rx[sizeof(tx)];
+
+	return transfer(side, tx, rx, sizeof(tx));
 }

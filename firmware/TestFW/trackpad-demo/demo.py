@@ -5,6 +5,7 @@
     python demo.py --test   check this window against a simulated XIAO
 """
 import collections
+import math
 import sys
 import time
 import tkinter as tk
@@ -23,6 +24,10 @@ PLAY = 0.08  # the firmware's play around the click pressure
 REPORTS = [("Tick", "82 01 01 00"), ("Click", "82 01 02 00"),
            ("Tone", "83 01 00 a0 00 f4 01 00 00 00"),
            ("Sweep", "84 01 00 e8 03 3c 00 90 01")]
+# 1.5 s of rising notes as 8 bit samples, 4000 a second, to stream like Steam does
+SOUND = bytes(round(100 * math.sin(2 * math.pi * (160 + 40 * (i // 1000)) * i / 4000)) & 0xFF
+              for i in range(6000))
+PIECE = 60  # samples per report
 
 
 class Demo:
@@ -74,9 +79,13 @@ class Demo:
         self.slider(panel, "Travel per tick", self.travel, 1500, 15000, 500)
         self.slider(panel, "Haptic volume (dB)", self.volume, -24, 6)
         self.slider(panel, "Full press (raise it if a click is too easy)", self.full, 50, 2000, 10)
-        tk.Checkbutton(panel, text="The pad's own ticks and clicks", variable=self.local,
-                       font=("Segoe UI", 11), bg=BACK, fg=TEXT, selectcolor=PANEL,
-                       activebackground=BACK, activeforeground=TEXT).pack(anchor="w", pady=(8, 0))
+        self.finger = tk.IntVar(value=1)
+        for text, variable in (("The pad's own ticks and clicks", self.local),
+                               ("Pressure needs a finger (turn off with nothing on the pad)",
+                                self.finger)):
+            tk.Checkbutton(panel, text=text, variable=variable, font=("Segoe UI", 11), bg=BACK,
+                           fg=TEXT, selectcolor=PANEL, activebackground=BACK,
+                           activeforeground=TEXT).pack(anchor="w", pady=(4, 0))
         row = tk.Frame(panel, bg=BACK)
         row.pack(anchor="w", pady=(8, 0))
         tk.Label(row, text="Play as Steam:", font=("Segoe UI", 11), bg=BACK, fg=TEXT).pack(
@@ -86,6 +95,18 @@ class Demo:
                       activebackground=BUZZ, padx=10,
                       command=lambda r=report: self.port.write(f"r {r}\n".encode())).pack(
                 side="left", padx=(8, 0))
+        row = tk.Frame(panel, bg=BACK)
+        row.pack(anchor="w", pady=(8, 0))
+        self.script = tk.IntVar(value=1)
+        tk.Label(row, text="Steam script", font=("Segoe UI", 11), bg=BACK, fg=TEXT).pack(
+            side="left")
+        tk.Spinbox(row, from_=1, to=16, width=3, textvariable=self.script, state="readonly",
+                   font=("Segoe UI", 11)).pack(side="left", padx=(8, 0))
+        for text, command in (("Play", self.play_script), ("Streamed sound", self.play_sound)):
+            tk.Button(row, text=text, font=("Segoe UI", 11), bg=PANEL, fg=TEXT, relief="flat",
+                      activebackground=BUZZ, padx=10, command=command).pack(
+                side="left", padx=(8, 0))
+        self.sound_at, self.sound_sent = 0, len(SOUND)
         self.state = tk.Label(root, font=("Segoe UI", 12), bg=BACK, fg=DIM, justify="left",
                               anchor="nw")
         self.state.place(x=EDGE, y=side)
@@ -93,6 +114,21 @@ class Demo:
                                      activebackground=BUZZ, padx=14, pady=6, command=self.turn)
         self.turn_button.place(x=EDGE, y=side + 70)
         self.turn(0)
+
+    def play_script(self):
+        self.port.write(f"r 85 1 {self.script.get():x} 0\n".encode())
+
+    def play_sound(self):
+        self.port.write(b"r 86 2 5 5\n")
+        self.sound_at, self.sound_sent = time.monotonic(), 0
+
+    def stream(self):
+        """Sends the sound as fast as it plays, 40 ms ahead."""
+        due = (time.monotonic() - self.sound_at + 0.04) * 4000
+        while self.sound_sent < min(due, len(SOUND)):
+            piece = SOUND[self.sound_sent:self.sound_sent + PIECE]
+            self.port.write(f"r 89 {len(piece):x} 5 {piece.hex(' ')}\n".encode())
+            self.sound_sent += len(piece)
 
     @staticmethod
     def heading(panel, text, first=False):
@@ -112,7 +148,7 @@ class Demo:
 
     def wanted(self):
         return " ".join(str(v.get()) for v in (self.click, self.travel, self.local, self.full,
-                                               self.volume, self.turns))
+                                               self.volume, self.turns, self.finger))
 
     def handle(self, text):
         """One line from the XIAO."""
@@ -183,6 +219,7 @@ class Demo:
         if self.confirmed != self.wanted() and time.monotonic() - self.sent_at > 0.2:
             self.port.write(f"s {self.wanted()}\n".encode())
             self.sent_at = time.monotonic()
+        self.stream()
         self.draw()
 
     def run(self):
@@ -218,12 +255,13 @@ def self_test():
     demo = Demo(root, port)
     demo.step()
     demo.step()
-    assert port.got == [b"s 40 5500 1 480 -3 0\n"] and demo.confirmed == "40 5500 1 480 -3 0"
+    assert port.got == [b"s 40 5500 1 480 -3 0 1\n"] and demo.confirmed == "40 5500 1 480 -3 0 1"
     demo.click.set(60)
+    demo.finger.set(0)
     demo.turn_button.invoke()
     demo.sent_at = 0
     demo.step()
-    assert port.got[-1] == b"s 60 5500 1 480 -3 1\n"
+    assert port.got[-1] == b"s 60 5500 1 480 -3 1 0\n"
     port.out += b"7 1 0\n-32767 32767 0 1 0 10 -20 0 5 5\n0 0 327"  # cut at both ends
     demo.step()
     assert list(demo.trail) == [(0, 0)] and demo.pointer == [970, 520] and not demo.buzzed_at
@@ -234,6 +272,15 @@ def self_test():
     port.out = b"0 0 0 0 0 9999 0 0 5 5\n"
     demo.step()
     assert demo.pad.itemcget(demo.dot, "state") == "hidden" and demo.pointer[0] == SCREEN[0]
+    demo.play_script()
+    assert port.got[-1] == b"r 85 1 1 0\n"
+    demo.play_sound()
+    demo.stream()
+    assert port.got[-4] == b"r 86 2 5 5\n" and port.got[-1].startswith(b"r 89 3c 5 ")
+    demo.sound_at -= 2
+    demo.stream()
+    sent = [bytes.fromhex(line[9:].decode()) for line in port.got if line.startswith(b"r 89")]
+    assert b"".join(sent) == SOUND and max(map(len, port.got)) < 200
     root.destroy()
     print("All checks passed")
 

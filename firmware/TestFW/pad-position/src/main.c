@@ -12,13 +12,13 @@ int main(void)
 	int err;
 
 	while (true) {
-		err = touchpad_init();
+		err = touchpad_init(PAD_RIGHT);
 		while (err == 0) {
 			bool touched;
 			uint16_t x;
 			uint16_t y;
 
-			err = touchpad_read(&touched, &x, &y);
+			err = touchpad_read(PAD_RIGHT, &touched, &x, &y);
 			if (err != 0) {
 				break;
 			}

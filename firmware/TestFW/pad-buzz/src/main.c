@@ -82,6 +82,7 @@ static void handle_command(void)
 
 int main(void)
 {
+	int wait = 0;
 	int err = gpio_is_ready_dt(&motor) ? gpio_pin_configure_dt(&motor, GPIO_OUTPUT_INACTIVE)
 					   : -ENODEV;
 
@@ -99,7 +100,7 @@ int main(void)
 	}
 
 	while (true) {
-		err = touchpad_init();
+		err = touchpad_init(PAD_RIGHT);
 		while (err == 0) {
 			bool touched;
 			bool motor_on;
@@ -109,11 +110,11 @@ int main(void)
 			wdt_feed(watchdog, 0);
 			handle_command();
 			motor_on = atomic_get(&half_waves) > 0;
-			err = touchpad_read(&touched, &x, &y);
+			err = touchpad_read(PAD_RIGHT, &touched, &x, &y);
 			if (err != 0) {
 				break;
 			}
-			if (position_confirm(touched, motor_on)) {
+			if (position_confirm(&wait, touched, motor_on)) {
 				printk("%u %u\n", x, y);
 			} else {
 				printk(touched ? "~\n" : "-\n");

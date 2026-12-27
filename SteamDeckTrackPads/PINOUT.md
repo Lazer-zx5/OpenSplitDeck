@@ -44,6 +44,14 @@ Open: two single-reading touches appeared while the pad was probably untouched, 
 
 Directions, touch side facing you and held as the user held it (cable side not recorded): lines 4 to 16 run right to left, lines 21 to 31 run bottom to top.
 
+Sleep, 2026-12-26: writing 0 to register 0x50 switches the ADC off. Register 0x06 then reads 20 instead of 26 (ADC_Active and ADC_Idle clear). Datasheet IC-DS-110811: 1 mA active, 5 to 10 uA plus 1 uA shut down, 3 us to wake.
+
+Noise on the pressure wires, 2026-12-26: a burst about every 1.15 s lasts up to 0.1 s and swings single samples by up to 11 %. It stays with the touch chip off and with interrupts held off, the source is unknown. It moved the zero point during a press, so clicks hung after the release. It is one steady tone. Its frequency fits 6.78 MHz, and also 1.22, 2.78 and others 4 MHz apart, so a transmitter near the board is suspected (phone, wireless charger), not confirmed. `pressure.c` times its 32 cycles exactly and weights them smoothly, which cancels the tone: the error stays below 30 where a click is about 200. Interrupts between the cycles spoil this, so they wait for up to 60 us. An hour later the bursts were 3 to 8 times stronger, with the old sampling as well, and moved the level itself by up to 12 %. Such readings are dropped, so pressure pauses during a strong burst.
+
+Steady weight, 2026-12-26: 30 s without drift (medians within 4 of 53598), flicker about 10 per reading. The reported pressure is smoothed for small changes, clicks are not. Averaging 4 ADC samples per step cut the flicker only to 6.5 and needs other cycle times, so it is not used.
+
+Open: rare false touches on an untouched pad, 0 to 4 per 1500 readings, those with a known place all at the top edge. Not caused by sleep, and older firmware has them too.
+
 ## Vibration motor (right pad)
 
 Silver box marked AAC 220808, red and black wires, 8.2 ohm measured by the user on 2026-12-26. Voltage limit and frequency unknown. Never drive it straight from a XIAO pin.

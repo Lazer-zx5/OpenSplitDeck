@@ -10,6 +10,12 @@
 #define PRESS_TRIM 0.05f
 #define PRESS_SPAN 0.90f
 #define CLICK_PLAY 0.08f
+#define PRESS_KEEP 0.75f /* share of the old pressure left after each step */
+
+/* The sensor flickers by about 10. The reported pressure follows small changes slowly, for a steady
+ * weight, and changes of this size at once. Clicks do not use it, light ones would get lost. */
+#define SHOWN_FAST 60.0f
+#define SHOWN_SLOW 0.05f /* slowest part of the full speed */
 
 /*
  * A hand that holds the pad changes the sensor more than a finger press does. So the reading just
@@ -26,8 +32,6 @@
 #define WIRE_RATIO 0.5f
 
 #define TICK_MOVE     1500.0f /* smaller moves do not count, which hides shaking */
-#define TICK_GAIN_DB  2
-#define CLICK_GAIN_DB 6
 
 #define MOUSE_RECENT 8 /* steps averaged for the cursor */
 #define MOUSE_LIFT   5 /* last steps before the release, shaky from lifting the finger */
@@ -35,11 +39,11 @@
 #define GLIDE_SPEED  200.0f /* per step */
 #define GLIDE_STEPS  100
 
-static void play(enum haptics_type type, int8_t gain_db)
+static void play(const struct rules *r, enum haptics_type type)
 {
-	const struct haptics_effect effect = { .type = type, .gain_db = gain_db };
+	const struct haptics_effect effect = { .type = type };
 
-	haptics_play(&effect);
+	haptics_play(r->side, &effect);
 }
 
 static void average(const struct rules *r, int skip, int count, float out[2])
@@ -103,7 +107,7 @@ static void tick_step(struct rules *r, const struct trackpad_settings *settings,
 	if (r->moves * TICK_MOVE > settings->tick_travel) {
 		r->moves = 0;
 		if (settings->local_haptics) {
-			play(HAPTICS_TICK, TICK_GAIN_DB);
+			play(r, HAPTICS_TICK);
 		}
 	}
 }
@@ -116,16 +120,22 @@ static int16_t whole_steps(float *rest, uint16_t divisor)
 	return (int16_t)steps;
 }
 
-static float find_press(struct rules *r, bool seen, const float share[2])
+static float find_press(struct rules *r, bool any_press, bool seen, const float share[2])
 {
 	float press[2];
 
+	if (any_press != r->untouched_press) {
+		r->untouched_press = any_press;
+		r->learned = false;
+	}
+
 	for (int i = 0; i < 2; i++) {
-		float follow = r->clicked ? 0.0f : REST_LIGHT;
+		/* A weight must not fade away, so nothing slow is followed without a finger */
+		float follow = r->clicked || any_press ? 0.0f : REST_LIGHT;
 
 		if (!r->learned) {
 			follow = 1.0f;
-		} else if (!seen) {
+		} else if (!seen && !any_press) {
 			follow = REST_FREE;
 		} else if (share[i] > r->rest_share[i]) {
 			follow = REST_BELOW;
@@ -134,7 +144,7 @@ static float find_press(struct rules *r, bool seen, const float share[2])
 		press[i] = r->rest_share[i] - share[i];
 	}
 	r->learned = true;
-	if (!seen) {
+	if (!seen && !any_press) {
 		return 0.0f;
 	}
 	/* Never ends a click: the second direction is noisier. */
@@ -144,30 +154,40 @@ static float find_press(struct rules *r, bool seen, const float share[2])
 	return press[0];
 }
 
-static uint16_t update_press(struct rules *r, const struct trackpad_settings *settings, bool touched,
-			     float press)
+static float press_level(float press, const struct trackpad_settings *settings)
+{
+	return (press / settings->full_press - PRESS_TRIM) / PRESS_SPAN;
+}
+
+static uint16_t update_press(struct rules *r, const struct trackpad_settings *settings, bool allowed,
+			     float press, int elapsed_ms)
 {
 	const float point = settings->click_pressure / 100.0f;
+	const float follow = 1.0f - powf(PRESS_KEEP, (float)elapsed_ms / STEP_MS);
+	const float change = (press - r->shown) / SHOWN_FAST;
 	float level;
 	bool clicked;
 
-	r->press += (press - r->press) / 2.0f;
-	level = (r->press / settings->full_press - PRESS_TRIM) / PRESS_SPAN;
+	r->press += (press - r->press) * follow;
+	r->shown += (press - r->shown) * follow *
+		    fmaxf(SHOWN_SLOW, fminf(1.0f, change * change));
+	level = press_level(r->press, settings);
 	clicked = r->clicked ? level > fmaxf(point - CLICK_PLAY, 0.0f)
 			     : level >= fminf(point + CLICK_PLAY, 1.0f);
-	clicked = clicked && touched && settings->click_pressure >= 0;
-	if (clicked != r->clicked && settings->local_haptics) {
-		play(HAPTICS_CLICK, CLICK_GAIN_DB);
+	clicked = clicked && allowed && settings->click_pressure >= 0;
+	if (clicked != r->clicked && settings->local_haptics && settings->click_pressure >= 0) {
+		play(r, HAPTICS_CLICK);
 	}
 	r->clicked = clicked;
-	return (uint16_t)(fmaxf(0.0f, fminf(1.0f, level)) * INT16_MAX);
+	return (uint16_t)(fmaxf(0.0f, fminf(1.0f, press_level(r->shown, settings))) * INT16_MAX);
 }
 
 void rules_update(struct rules *r, const struct trackpad_settings *settings, bool seen, bool touched,
 		  int x, int y, const float share[2], int elapsed_ms, struct trackpad_state *out)
 {
-	const uint16_t pressure =
-		update_press(r, settings, touched, find_press(r, seen, share));
+	const bool any_press = settings->press_without_touch;
+	const uint16_t pressure = update_press(r, settings, touched || any_press,
+					       find_press(r, any_press, seen, share), elapsed_ms);
 	int steps;
 
 	for (int turn = 0; turn < settings->quarter_turns; turn++) {
@@ -198,7 +218,7 @@ void rules_update(struct rules *r, const struct trackpad_settings *settings, boo
 	*out = (struct trackpad_state){
 		.x = touched ? x : 0,
 		.y = touched ? y : 0,
-		.pressure = touched ? pressure : 0,
+		.pressure = touched || any_press ? pressure : 0,
 		.touched = touched,
 		.clicked = r->clicked,
 		.mouse_x = whole_steps(&r->rest[0], settings->mouse_divisor),

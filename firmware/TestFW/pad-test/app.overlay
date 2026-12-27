@@ -17,6 +17,7 @@
 	pad: touch@0 {
 		compatible = "cirque,1ca037";
 		reg = <0>;
+		side = "right";
 		spi-max-frequency = <1000000>;
 	};
 };

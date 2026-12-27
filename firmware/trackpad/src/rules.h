@@ -10,11 +10,14 @@
 #define RULES_HISTORY 20
 
 struct rules {
+	enum pad_side side;
 	int time_ms; /* not yet covered by a step */
 	float x, y;
+	bool untouched_press; /* the setting press_without_touch that rest_share fits */
 	bool learned;        /* rest_share is set */
 	float rest_share[2]; /* sensor readings without a press */
 	float press;
+	float shown;          /* the same, steadier, for the reported pressure */
 	bool touched;
 	bool clicked;
 

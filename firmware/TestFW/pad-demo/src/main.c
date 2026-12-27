@@ -162,6 +162,7 @@ static int start(void)
 
 int main(void)
 {
+	int wait = 0;
 	int err = start();
 
 	uart_irq_rx_enable(usb); /* the USB port receives nothing until this, even when polled */
@@ -174,7 +175,7 @@ int main(void)
 	while (true) {
 		bool vibrating = false;
 
-		err = touchpad_init();
+		err = touchpad_init(PAD_RIGHT);
 		while (err == 0) {
 			bool changed = read_settings();
 			bool touched;
@@ -182,11 +183,11 @@ int main(void)
 			uint16_t y;
 
 			wdt_feed(watchdog, 0);
-			err = touchpad_read(&touched, &x, &y);
+			err = touchpad_read(PAD_RIGHT, &touched, &x, &y);
 			if (err != 0) {
 				break;
 			}
-			if (position_confirm(touched, vibrating)) {
+			if (position_confirm(&wait, touched, vibrating)) {
 				vibrating = update_motor(true, x, y, changed);
 				printk(vibrating ? "%u %u *\n" : "%u %u\n", x, y);
 			} else {

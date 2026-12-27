@@ -10,9 +10,9 @@ Touch, pressure, click and haptics of a Steam Deck LCD trackpad, behaving like t
 
 struct trackpad_state pad;
 
-int err = trackpad_init();              /* fingers off for half a second */
+int err = trackpad_init(PAD_RIGHT);           /* fingers off for half a second */
 while (err == 0) {
-	err = trackpad_read(&pad);      /* about 16 ms, plays its own ticks and clicks */
+	err = trackpad_read(PAD_RIGHT, &pad); /* about 16 ms, plays its own ticks and clicks */
 	/* pad.x, pad.y, pad.pressure, pad.touched, pad.clicked, pad.mouse_x, pad.mouse_y */
 }
 ```
@@ -21,6 +21,20 @@ while (err == 0) {
 - `haptics_play()` plays a tick, click, tone, sweep or pulse train from any thread.
 - `haptics_report()` plays a haptic report as Steam sends it.
 - `haptics_set_volume()` sets the overall volume.
+- `trackpad_sleep()` stops the pad's haptics and switches its touch chip off. The next `trackpad_read()` wakes it.
+
+Every call except `haptics_report()` and `haptics_set_volume()` takes the pad, `PAD_LEFT` or `PAD_RIGHT`. With two pads, call `trackpad_init()` for each and read them in turn from one thread. That gives about 32 readings a second per pad.
+
+To wake up by touch, sleep between checks. A touch counts from the second reading:
+
+```c
+do {
+	trackpad_sleep(PAD_RIGHT);
+	k_msleep(100);
+	trackpad_read(PAD_RIGHT, &pad);
+	err = trackpad_read(PAD_RIGHT, &pad);
+} while (err == 0 && !pad.touched);
+```
 
 All fields are described in [`include/trackpad.h`](include/trackpad.h) and [`include/haptics.h`](include/haptics.h).
 
@@ -28,7 +42,8 @@ All fields are described in [`include/trackpad.h`](include/trackpad.h) and [`inc
 
 1. In `CMakeLists.txt`, before `find_package(Zephyr ...)`: `list(APPEND EXTRA_ZEPHYR_MODULES <path to this folder>)`
 2. In `prj.conf`: `CONFIG_TRACKPAD=y`
-3. In the overlay: the `pad` node with `electrode-gpios`, and the `opensplitdeck,pad-motor` node, as in [`trackpad-demo/app.overlay`](../TestFW/trackpad-demo/app.overlay) and [`pad-test/app.overlay`](../TestFW/pad-test/app.overlay). The motor uses PWM1.
+3. In the overlay: the `pad` node with `electrode-gpios`, and the `opensplitdeck,pad-motor` node, as in [`trackpad-demo/app.overlay`](../TestFW/trackpad-demo/app.overlay) and [`pad-test/app.overlay`](../TestFW/pad-test/app.overlay). Both nodes say which `side` they are. `pwm` picks the motor's PWM unit: leave that unit disabled, and give each motor its own.
+4. For a second pad: another `cirque,1ca037` node with its own chip select and electrodes, and another motor node, both with the other `side`.
 
 Zephyr's ADC driver can be used from other threads: the module waits for it and holds it off for 1.7 ms twice per reading.
 
@@ -50,25 +65,51 @@ Rumble there can be `haptics_play()` with a 65 Hz tone, which is what the 2026 c
 
 ## What matches the 2026 controller
 
-The rules come from [sc26re](https://github.com/mwdmwd/sc26re), which reverse-engineered the controller. Its README says pressure and clicks are not yet an exact match of Valve's firmware. No code was copied from it.
+The rules come from [sc26re](https://github.com/mwdmwd/sc26re), which reverse-engineered the controller. Its README says pressure and clicks are not yet an exact match of Valve's firmware. No code was copied from it. The notes of Steam's scripts (pitch, length, strength) are the values it found in Valve's firmware.
 
 | | Here |
 |---|---|
-| Ticks while sliding | same rule: moves over 1500 count, a tick once they pass 5500, +2 dB |
-| Click | same rule: on at 48 %, off at 32 % for the default setting of 40, haptic click at both, +6 dB |
+| Ticks while sliding | same rule: moves over 1500 count, a tick once they pass 5500 |
+| Click | same rule: on at 48 %, off at 32 % for the default setting of 40, haptic click at both, none when clicking is off |
+| Scrolling with the left pad | same rule: the cursor's, with a divisor of 1024. `mouse_y` is the wheel, `mouse_x` the sideways wheel |
 | Coordinates, pressure range | same |
 | Cursor and glide after a flick | same rule, assuming its 4 ms steps |
 | Tick and click feel | own formulas that match the recorded pulses 97 % and 94 % |
-| Steam's pulse, tick/click, tone and sweep reports | same meaning |
+| Steam's pulse, tick/click, tone and sweep reports | same meaning. Different kinds play together, and the gain of ticks and clicks is ignored, as there |
+| Steam's scripts 1 to 16 (0x85) | same notes and times. A new one is ignored while one plays |
+| Streamed sound (0x86, 0x87, 0x89) | same formats, buffer of 512 bytes and start after 8 ms. As there, the pads take up to 4000 samples a second, and only 0x86 can address the right pad alone |
 
 ## What differs
 
 - The transistor pushes the motor one way only, so haptics are weaker than with an amplifier. For the MAX98357A, replace `src/haptics_transistor.c`, see `src/haptics_output.h`.
-- About 60 readings a second. The controller reports about every 4 ms.
+- About 60 readings a second, half that with two pads. The controller reports about every 4 ms.
 - A click needs a touch, and the reading just before a touch counts as no press. Otherwise a hand picking up the pad looked like a press. The sensor is also read in both directions, because a hand on its wires changes them differently than a press. This helps but is not perfect: keep those wires short, shielded and out of reach. A light touch without a click also counts as no press after some seconds.
 - Full pressure is one user's setting, not a force in grams. Set `full_press` per pad.
-- Not included: Steam's haptic scripts (0x85), streamed sound (0x86 to 0x89) and grip rumble (0x80).
-- One finger, one pad per chip, right pad only: the left one is not traced yet.
+- Not included: grip rumble (0x80) and stereo sound (0x88). On the controller both go to the grip motors, not to the pads. `haptics_report()` answers them with `-ENOTSUP`, so a firmware with grip motors can play them itself.
+- Script 16 is a recorded scream on the controller. Here three sweeps imitate its pitch and strength, the recording is Valve's.
+- Pressure is measured so that the noise tone seen on the test board cancels, unless it is very strong. Readings spoiled by strong or other noise are dropped and the last good one stays. With constant noise of that kind the pad would not click.
+- A pressure measurement holds interrupts back for up to 60 us at a time. Not tested together with Bluetooth.
+- `press_without_touch` lets pressure and clicks work without a finger, for tests with weights and plastic objects. Switch it on with nothing on the pad: the load at that moment counts as zero. The zero then follows only upwards, so slow sensor drift stays in the reading.
+- An "off" report ends tones, sweeps, pulses, scripts and streamed sound. In sc26re it ends nothing, so an endless tone could not be stopped.
+- The reported pressure is smoothed more, for a steady weight. Clicks do not use that smoothing.
+- `mouse_x` and `mouse_y` can exceed the -127 to 127 of a USB mouse report. The controller sends the rest with the next report, here the firmware must do that.
+- The controller holds the position back while a finger lifts. Here only the smoothing does.
+- One finger only.
+- Two pads were only tested as one real pad connected as both. The left pad is not traced yet, its lines may be in another order (`src/touchpad.c`).
+- Asleep, the chip should take about 10 uA instead of 1 mA by its datasheet. Its power bits confirm that it is off, the current was not measured. The SPI bus and the ADC are left to the firmware.
+
+## What differs from OpenSplitDeck
+
+Where the two projects disagree, the module follows the controller.
+
+| | OpenSplitDeck | Here |
+|---|---|---|
+| Click | a switch under the pad | pressure |
+| Pressure | none | 0 to 32767 |
+| Tick | after 120 of 1023 steps along one axis, about 7700 of our units | after moves that add up to 5500 or more, in any direction |
+| Haptic click | at press and release, same pulse as a tick | at press and release, stronger than a tick |
+| Cursor and scrolling | left to the PC | own, or left to the PC |
+| Rumble | buzzes of the pad motor | not included, see above |
 
 ## Checks
 

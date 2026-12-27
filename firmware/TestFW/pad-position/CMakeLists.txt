@@ -12,5 +12,5 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(pad_position)
 
 set(PAD ${CMAKE_CURRENT_LIST_DIR}/../../trackpad/src)
-target_include_directories(app PRIVATE ${PAD})
+target_include_directories(app PRIVATE ${PAD} ${PAD}/../include)
 target_sources(app PRIVATE src/main.c ${PAD}/touchpad.c ${PAD}/position.c)

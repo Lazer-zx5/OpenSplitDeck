@@ -10,22 +10,44 @@
 #include <errno.h>
 #include <hal/nrf_gpio.h>
 #include <hal/nrf_saadc.h>
+#include <math.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-#define PAD       DT_NODELABEL(pad)
-#define PIN_A     NRF_DT_GPIOS_TO_PSEL_BY_IDX(PAD, electrode_gpios, 0)
-#define PIN_B     NRF_DT_GPIOS_TO_PSEL_BY_IDX(PAD, electrode_gpios, 1)
 #define CYCLES    32
 #define ADC_FULL  4096
 #define SETTLE_US 5
 #define BUSY_US   2000
 
+/*
+ * Bursts of a steady high tone reach the sensor every 1.15 s for 0.1 s. Smooth weights over the
+ * cycles remove it, unless a whole or half number of its waves fits a cycle. The scatter then
+ * changes very slowly or flips every cycle, and another cycle time helps. Measured on the board,
+ * the error stays below 30, a click is about 200.
+ */
+#define NOISE_LIMIT 8      /* standard deviation in ADC counts, clean readings have 2 to 5 */
+#define NOISE_STRONG 130   /* above this the level itself moves, by up to 50 clicks */
+#define NOISE_SLOW  0.5f   /* likeness of neighbouring cycles: 1 is the slowest */
+#define NOISE_FLIP  -0.95f /* and -1 flips every time */
+
+/* CPU clocks per cycle. A tone that upsets one does not upset the other. The last good one stays. */
+static const uint16_t periods[2] = { 3744, 3808 };
+static uint8_t period_used[PAD_SIDES][2];
+
 /* P0.02..P0.05 are AIN0..3 and P0.28..P0.31 are AIN4..7 */
 #define IS_ANALOG(p) (IN_RANGE(p, 2, 5) || IN_RANGE(p, 28, 31))
 #define INPUT(p)     ((nrf_saadc_input_t)(NRF_SAADC_INPUT_AIN0 + ((p) < 28 ? (p) - 2 : (p) - 24)))
-BUILD_ASSERT(IS_ANALOG(PIN_A) && IS_ANALOG(PIN_B), "The electrodes need analog pins");
+
+#define PIN(node, i) NRF_DT_GPIOS_TO_PSEL_BY_IDX(node, electrode_gpios, i)
+#define PINS(node)   [DT_ENUM_IDX(node, side)] = { PIN(node, 0), PIN(node, 1) },
+#define CHECK(node)                                                                                \
+	BUILD_ASSERT(IS_ANALOG(PIN(node, 0)) && IS_ANALOG(PIN(node, 1)),                           \
+		     "The electrodes need analog pins");
+
+DT_FOREACH_STATUS_OKAY(cirque_1ca037, CHECK)
+
+static const uint32_t pins[PAD_SIDES][2] = { DT_FOREACH_STATUS_OKAY(cirque_1ca037, PINS) };
 
 static void adc_do(nrf_saadc_task_t task, nrf_saadc_event_t done)
 {
@@ -83,14 +105,13 @@ static int step(uint32_t drive, uint32_t sense, bool up)
 	return adc_read_pin(sense);
 }
 
-int pressure_read(bool a_to_b, float *share)
+/* Steps up and down, so an offset or slow hum cancels out. The result is up minus down. */
+static int measure(uint32_t drive, uint32_t sense, uint32_t period, int change[CYCLES])
 {
-	const uint32_t drive = a_to_b ? PIN_A : PIN_B;
-	const uint32_t sense = a_to_b ? PIN_B : PIN_A;
-	int sum = 0;
 	uint32_t interrupts;
+	uint32_t start;
 
-	/* Nothing else may start the ADC meanwhile. Interrupts still run. */
+	/* Nothing else may start the ADC meanwhile. */
 	k_sched_lock();
 	for (int waited = 0; nrf_saadc_enable_check(NRF_SAADC); waited += 100) {
 		k_sched_unlock();
@@ -103,32 +124,101 @@ int pressure_read(bool a_to_b, float *share)
 	interrupts = nrf_saadc_int_enable_check(NRF_SAADC, ~0u);
 	nrf_saadc_int_disable(NRF_SAADC, ~0u);
 	adc_start();
-	/* Up and down, so an offset or slow hum cancels out */
+	start = DWT->CYCCNT;
 	for (int i = 0; i < CYCLES; i++) {
-		sum += step(drive, sense, true);
-		sum += ADC_FULL - step(drive, sense, false);
+		unsigned int key;
+
+		/* Interrupts wait for the gap between cycles, so they do not shift the timing */
+		while (DWT->CYCCNT - start < i * period) {
+		}
+		key = irq_lock();
+		change[i] = -step(drive, sense, false);
+		change[i] += step(drive, sense, true);
+		irq_unlock(key);
 	}
 	nrf_saadc_disable(NRF_SAADC);
 	nrf_saadc_int_enable(NRF_SAADC, interrupts);
 	k_sched_unlock();
-
-	*share = sum * (100000.0f / (2 * CYCLES * ADC_FULL));
 	return 0;
 }
 
-int pressure_init(void)
+static bool is_noisy(const int change[CYCLES])
 {
+	float mean = 0.0f;
+	float squares = 0.0f;
+	float neighbours = 0.0f;
+	float last = 0.0f;
+
+	for (int i = 0; i < CYCLES; i++) {
+		mean += (float)change[i] / CYCLES;
+	}
+	for (int i = 0; i < CYCLES; i++) {
+		const float off = change[i] - mean;
+
+		squares += off * off;
+		neighbours += off * last;
+		last = off;
+	}
+	if (squares > CYCLES * NOISE_STRONG * NOISE_STRONG) {
+		return true;
+	}
+	return squares > CYCLES * NOISE_LIMIT * NOISE_LIMIT &&
+	       (neighbours > NOISE_SLOW * squares || neighbours < NOISE_FLIP * squares);
+}
+
+int pressure_read(enum pad_side side, bool a_to_b, float *share)
+{
+	const uint32_t drive = pins[side][a_to_b ? 0 : 1];
+	const uint32_t sense = pins[side][a_to_b ? 1 : 0];
+	uint8_t *const used = &period_used[side][a_to_b];
+	int change[CYCLES];
+	float sum = 0.0f;
+	float weights = 0.0f;
+	bool noisy = true;
+
+	for (int tries = 0; noisy && tries < ARRAY_SIZE(periods); tries++) {
+		const int err = measure(drive, sense, periods[*used], change);
+
+		if (err != 0) {
+			return err;
+		}
+		noisy = is_noisy(change);
+		if (noisy) {
+			*used = !*used;
+		}
+	}
+	if (noisy) {
+		return -EAGAIN;
+	}
+	for (int i = 0; i < CYCLES; i++) {
+		const float weight = 1.0f - cosf(6.2831853f * (i + 1) / (CYCLES + 1));
+
+		sum += weight * change[i];
+		weights += weight;
+	}
+	*share = (sum / weights + ADC_FULL) * (100000.0f / (2 * ADC_FULL));
+	return 0;
+}
+
+int pressure_init(enum pad_side side)
+{
+	const uint32_t a = pins[side][0];
+	const uint32_t b = pins[side][1];
 	bool ok;
 
-	nrf_gpio_cfg_input(PIN_A, NRF_GPIO_PIN_PULLUP);
-	nrf_gpio_cfg_input(PIN_B, NRF_GPIO_PIN_PULLUP);
+	/* The cycle counter times the waits */
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+	nrf_gpio_cfg_input(a, NRF_GPIO_PIN_PULLUP);
+	nrf_gpio_cfg_input(b, NRF_GPIO_PIN_PULLUP);
 	k_busy_wait(1000);
-	ok = nrf_gpio_pin_read(PIN_A) && nrf_gpio_pin_read(PIN_B);
+	ok = nrf_gpio_pin_read(a) && nrf_gpio_pin_read(b);
 	if (ok) {
-		nrf_gpio_pin_clear(PIN_B);
-		nrf_gpio_cfg_output(PIN_B);
+		nrf_gpio_pin_clear(b);
+		nrf_gpio_cfg_output(b);
 		k_busy_wait(1000);
-		ok = nrf_gpio_pin_read(PIN_A);
+		ok = nrf_gpio_pin_read(a);
 	}
 	return ok ? 0 : -EIO;
 }
