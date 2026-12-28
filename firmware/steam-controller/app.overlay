@@ -3,7 +3,7 @@
 	buttons {
 		compatible = "gpio-keys";
 		steam_button: steam {
-			gpios = <&xiao_d 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&gpio0 9 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>; /* NFC1 pad under the board */
 		};
 		a_button: a {
 			gpios = <&xiao_d 6 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
@@ -12,6 +12,43 @@
 		joined: joined {
 			gpios = <&gpio0 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 		};
+	};
+};
+
+/ {
+	/* On the board: BAT+ through 1M, 510k to P0.14 */
+	battery: battery {
+		compatible = "voltage-divider";
+		io-channels = <&adc 7>;
+		output-ohms = <510000>;
+		full-ohms = <1510000>;
+	};
+	zephyr,user {
+		charging-gpios = <&gpio0 17 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+};
+
+&gpio0 {
+	/* Must stay low: otherwise the whole battery voltage reaches the ADC pin. Costs 3 uA. */
+	battery-divider {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-low;
+	};
+};
+
+&adc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@7 {
+		reg = <7>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+		zephyr,input-positive = <NRF_SAADC_AIN7>;
+		zephyr,resolution = <12>;
+		zephyr,oversampling = <4>;
 	};
 };
 

@@ -45,8 +45,9 @@ On the TCA9555: stick click, bumper, start/select, four face or D-pad buttons, P
 
 ## Bench version on the plain XIAO nRF52840 (11 pins)
 
-D7 to D10 pad, D4 and D5 pressure electrodes, D0 LRC, D1 BCLK, D2 DIN, D3 Steam button, D6 A button.
-The amp needs no on/off pin: it turns off when its clock stops. Sticks, trigger, I2C and data ready do not fit in this version.
+D7 to D10 pad, D4 and D5 pressure electrodes, D0 LRC, D1 BCLK, D2 DIN, D3 pad data ready (not read yet), D6 A button.
+Under the board: NFC1 (P0.09) Steam button, NFC2 (P0.10) joined contact.
+The amp needs no on/off pin: it turns off when its clock stops. Sticks, trigger and I2C do not fit in this version.
 
 ## To check before drawing a PCB
 

@@ -9,6 +9,7 @@
  *   "unpair"
  *   "players 1|2"     halves together are one controller, or each half is one
  *   "turn 0..3"       how the pad is mounted, in quarter turns
+ *   "battery <mV>"    what a meter shows on the battery now, corrects this board's reading
  *   "u"               opens the UF2 drive without pressing RST
  */
 #include "link.h"
@@ -22,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <zephyr/device.h>
+#include <zephyr/drivers/adc.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/drivers/watchdog.h>
@@ -36,6 +38,8 @@
 #define FREEZE_MS  1000 /* a frozen program is restarted, which also stops the motor */
 #define UF2_REBOOT 0x57 /* tells the bootloader to open the drive */
 #define SWITCH_MS  2000 /* both buttons this long: one or two players */
+#define BATTERY_READ_MS 2000
+#define BATTERY_EXACT 10000 /* the scale of a board that measures without error */
 #define JOINED_READINGS 4 /* in a row, about 50 ms: the contacts bounce */
 
 /* Set with trackpad-demo on this pad and motor */
@@ -47,6 +51,9 @@ static const struct device *const watchdog = DEVICE_DT_GET(DT_ALIAS(watchdog0));
 static const struct gpio_dt_spec steam_button = GPIO_DT_SPEC_GET(DT_NODELABEL(steam_button), gpios);
 static const struct gpio_dt_spec a_button = GPIO_DT_SPEC_GET(DT_NODELABEL(a_button), gpios);
 static const struct gpio_dt_spec joined = GPIO_DT_SPEC_GET(DT_NODELABEL(joined), gpios);
+static const struct gpio_dt_spec charging = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), charging_gpios);
+static const struct adc_dt_spec battery = ADC_DT_SPEC_GET(DT_NODELABEL(battery));
+static const struct gpio_dt_spec joined_led = GPIO_DT_SPEC_GET(DT_NODELABEL(led0), gpios);
 static const struct gpio_dt_spec linked_led = GPIO_DT_SPEC_GET(DT_NODELABEL(led1), gpios);
 static const struct gpio_dt_spec two_led = GPIO_DT_SPEC_GET(DT_NODELABEL(led2), gpios);
 
@@ -57,10 +64,12 @@ static struct {
 	uint8_t quarter_turns;
 	uint32_t changes;            /* of two_players, see halves.h */
 	uint8_t right_key[KEY_SIZE]; /* zero on the right half, and until the left one has it */
+	uint16_t battery_scale;      /* of BATTERY_EXACT, 0 = never corrected */
 } saved = { .quarter_turns = SIDE == PAD_LEFT ? 1 : 3 }; /* as in the bench holders */
 
 static char serial[14];
 static uint32_t readings; /* of the pad */
+static int measured_mv;   /* of the battery, not corrected, 0 = not measured */
 
 RING_BUF_DECLARE(input, 256);
 
@@ -87,19 +96,61 @@ static bool save(void)
 	return err == 0;
 }
 
+static enum half_power power(void)
+{
+	if (gpio_pin_get_dt(&charging) > 0) {
+		return POWER_CHARGING;
+	}
+	return nrf_power_usbregstatus_vbusdet_get(NRF_POWER) ? POWER_FULL : POWER_BATTERY;
+}
+
+static int battery_mv(void)
+{
+	return measured_mv * (saved.battery_scale ? saved.battery_scale : BATTERY_EXACT) / BATTERY_EXACT;
+}
+
+/* From the thread that reads the pad: they share the ADC. */
+static void read_battery(void)
+{
+	static int64_t next;
+	int16_t raw;
+	struct adc_sequence sequence = { .buffer = &raw, .buffer_size = sizeof(raw) };
+	int32_t mv;
+
+	if (k_uptime_get() < next) {
+		return;
+	}
+	next = k_uptime_get() + BATTERY_READ_MS;
+	if (adc_sequence_init_dt(&battery, &sequence) != 0 || adc_read_dt(&battery, &sequence) != 0) {
+		measured_mv = 0;
+		return;
+	}
+	mv = raw;
+	(void)adc_raw_to_millivolts_dt(&battery, &mv);
+	mv = MAX(mv, 0) * (DT_PROP(DT_NODELABEL(battery), full_ohms) / 1000) /
+	     (DT_PROP(DT_NODELABEL(battery), output_ohms) / 1000);
+	/* The motor pulls the voltage down for a moment */
+	measured_mv = measured_mv == 0 ? mv : measured_mv + (mv - measured_mv) / 4;
+}
+
 static void print_status(void)
 {
+	static const char *const powers[] = {
+		[POWER_BATTERY] = "battery", [POWER_CHARGING] = "charging", [POWER_FULL] = "usb",
+	};
 	const struct link_counts counts = link_counts();
 
 	printk("serial %s puck %.15s link %s channel %u heard %u answered %u damaged %u players %u "
-	       "turn %u haptics %s side %s other %s exchanged %u readings %u\n",
+	       "turn %u haptics %s side %s other %s exchanged %u readings %u "
+	       "battery %d.%02dV level %u%% power %s\n",
 	       serial, key_or_null(saved.record) ? (const char *)&saved.record[KEY_SIZE] : "none",
 	       link_is_off() ? "off" : link_is_up() ? "up" : "searching",
 	       counts.channel, counts.heard, counts.answered, counts.damaged,
 	       link_players().two ? 2 : 1, saved.quarter_turns,
 	       report_local_haptics(k_uptime_get_32()) ? "own" : "steam",
 	       SIDE == PAD_LEFT ? "left" : "right", link_has_other_half() ? "here" : "none",
-	       counts.other_half, readings);
+	       counts.other_half, readings, battery_mv() / 1000, battery_mv() % 1000 / 10,
+	       report_battery_level(battery_mv()), powers[power()]);
 }
 
 static bool pair(const char *hex)
@@ -125,6 +176,22 @@ static bool set_right_key(const char *hex)
 	}
 	memcpy(saved.right_key, key, sizeof(key));
 	use_keys();
+	return save();
+}
+
+/* The ADC and the resistors are off by a few percent, more means a wrong number or no battery. */
+static bool correct_battery(unsigned int meter_mv)
+{
+	unsigned int scale;
+
+	if (measured_mv == 0 || !IN_RANGE(meter_mv, 3000, 4300)) {
+		return false;
+	}
+	scale = meter_mv * BATTERY_EXACT / measured_mv;
+	if (!IN_RANGE(scale, BATTERY_EXACT * 94 / 100, BATTERY_EXACT * 106 / 100)) {
+		return false;
+	}
+	saved.battery_scale = scale;
 	return save();
 }
 
@@ -154,6 +221,9 @@ static bool obey(const char *line)
 	if (sscanf(line, "players %u", &value) == 1 && IN_RANGE(value, 1, 2)) {
 		link_change_players(value == 2);
 		return true;
+	}
+	if (sscanf(line, "battery %u", &value) == 1) {
+		return correct_battery(value);
 	}
 	if (sscanf(line, "turn %u", &value) == 1 && value <= 3) {
 		saved.quarter_turns = value;
@@ -222,7 +292,7 @@ static uint16_t read_buttons(void)
 }
 
 /* Joined halves are always one controller, and stay one when they are taken apart. */
-static void check_joined(void)
+static bool check_joined(void)
 {
 	static int seen;
 
@@ -230,6 +300,7 @@ static void check_joined(void)
 	if (seen == JOINED_READINGS) {
 		link_change_players(false);
 	}
+	return seen == JOINED_READINGS;
 }
 
 /* The number of players may also have been changed on the other half. */
@@ -247,22 +318,27 @@ static void keep_players(void)
 static void send_state(const struct trackpad_state *pad)
 {
 	static bool was_active;
+
+	read_battery();
 	const struct half half = {
 		.buttons = read_buttons() | (pad->touched ? BIT(HALF_PAD_TOUCH) : 0) |
 			   (pad->clicked ? BIT(HALF_PAD_CLICK) : 0),
 		.pad_x = pad->x,
 		.pad_y = pad->y,
 		.pad_pressure = pad->pressure,
+		.battery = report_battery_level(battery_mv()),
+		.power = power(),
 	};
+	const bool is_joined = check_joined(); /* after the buttons, it overrules them */
 
-	check_joined();
 	if (link_is_off() && half.buttons != 0 && !was_active) {
 		link_wake();
 	}
 	was_active = half.buttons != 0;
 	link_update(&half);
 	keep_players();
-	gpio_pin_set_dt(&linked_led, link_is_up());
+	gpio_pin_set_dt(&joined_led, is_joined);
+	gpio_pin_set_dt(&linked_led, link_is_up() && !is_joined);
 	gpio_pin_set_dt(&two_led, link_players().two);
 }
 
@@ -299,6 +375,9 @@ int main(void)
 	check(gpio_pin_configure_dt(&steam_button, GPIO_INPUT), "Steam button");
 	check(gpio_pin_configure_dt(&a_button, GPIO_INPUT), "A button");
 	check(gpio_pin_configure_dt(&joined, GPIO_INPUT), "joined contact");
+	check(gpio_pin_configure_dt(&charging, GPIO_INPUT), "charging");
+	check(adc_channel_setup_dt(&battery), "battery");
+	check(gpio_pin_configure_dt(&joined_led, GPIO_OUTPUT_INACTIVE), "red LED");
 	check(gpio_pin_configure_dt(&linked_led, GPIO_OUTPUT_INACTIVE), "green LED");
 	check(gpio_pin_configure_dt(&two_led, GPIO_OUTPUT_INACTIVE), "blue LED");
 

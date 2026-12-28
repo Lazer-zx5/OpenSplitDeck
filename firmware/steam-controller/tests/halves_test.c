@@ -31,6 +31,7 @@ static struct slot {
 	uint32_t asked_ms;
 	bool ever;
 	int replies;
+	uint8_t battery; /* as reported last */
 } slots[2];
 static uint8_t channel = 18;
 static uint32_t now_ms;
@@ -124,6 +125,9 @@ static void ask(int slot, const uint8_t *payload, size_t len)
 
 			assert(reply[part + 1] == 6 && reply[part + 2] == 0x45);
 			memcpy(slots[slot].report, &reply[part + 2], REPORT_SIZE);
+			if (reply[0] > part + REPORT_SIZE && reply[part + 4 + REPORT_SIZE] == 0x43) {
+				slots[slot].battery = reply[part + 6 + REPORT_SIZE];
+			}
 			slots[slot].replied_ms = now_ms;
 			slots[slot].ever = true;
 			slots[slot].replies++;
@@ -333,6 +337,18 @@ static void test_a_half_goes_away(void)
 	expect_two();
 }
 
+static void test_battery(void)
+{
+	start();
+	units[PAD_LEFT].input.battery = 30;
+	units[PAD_RIGHT].input.battery = 70;
+	run(2 * settle_ms());
+	assert(slots[0].battery == 30);
+	change(PAD_LEFT, true);
+	run(2 * settle_ms());
+	assert(slots[0].battery == 70 && slots[1].battery == 30);
+}
+
 static void test_both_change_at_once(void)
 {
 	start();
@@ -423,6 +439,7 @@ int main(void)
 		test_changes();
 		test_haptics();
 		test_a_half_goes_away();
+		test_battery();
 		test_both_change_at_once();
 		test_new_channel();
 		test_one_half_only();

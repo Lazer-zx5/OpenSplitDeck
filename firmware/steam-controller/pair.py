@@ -5,6 +5,7 @@
   python pair.py status
   python pair.py players 2  each half is a controller of its own (1: both halves are one)
   python pair.py turn 0     how the pad is mounted, 0 to 3 quarter turns (one half on USB)
+  python pair.py battery 3814  millivolts a meter shows on the battery now (one half on USB)
 
 Both halves can be plugged in together, or one after the other: the right one first.
 
@@ -176,13 +177,13 @@ def main(words):
         pair()
     elif words == ["unpair"]:
         unpair()
-    elif words == ["status"] or (len(words) == 2 and words[0] in ("players", "turn")):
+    elif words == ["status"] or (len(words) == 2 and words[0] in ("players", "turn", "battery")):
         halves = boards()
-        if words[0] == "turn" and len(halves) != 1:
-            raise SystemExit("Plug in only the half whose pad you want to turn")
+        if words[0] in ("turn", "battery") and len(halves) != 1:
+            raise SystemExit("Plug in only the half you want to change")
         for board in halves:
             for name, value in board.ask(" ".join(words)).items():
-                print(f"{name:9}{value}")
+                print(f"{name:10}{value}")
     else:
         raise SystemExit(__doc__)
 

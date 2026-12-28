@@ -89,7 +89,7 @@ static size_t put_part(uint8_t *to, uint8_t type, const uint8_t *data, size_t le
 	return 2 + len;
 }
 
-static void build_report(struct session *session, bool with_answer, uint8_t *reply)
+static void build_report(struct session *session, bool with_answer, bool with_battery, uint8_t *reply)
 {
 	size_t len = 1;
 
@@ -98,6 +98,9 @@ static void build_report(struct session *session, bool with_answer, uint8_t *rep
 		len += put_part(&reply[2 + len], PART_ANSWER, session->answer, session->answer_len);
 	}
 	len += put_part(&reply[2 + len], PART_REPORT, session->report, REPORT_SIZE);
+	if (with_battery) {
+		len += put_part(&reply[2 + len], PART_REPORT, session->battery, BATTERY_SIZE);
+	}
 	reply[0] = len;
 }
 
@@ -113,6 +116,7 @@ bool session_receive(struct session *session, const uint8_t frame[FRAME_SIZE], u
 	const size_t len = frame[0];
 	const uint8_t number = frame[1] & NUMBER_MASK;
 	bool with_answer = false;
+	bool with_battery = false;
 
 	if (len == 0 || len > FRAME_PAYLOAD_MAX) {
 		return false;
@@ -139,6 +143,8 @@ bool session_receive(struct session *session, const uint8_t frame[FRAME_SIZE], u
 			session->answer_len = 0; /* a new question, so the puck has the answer */
 		}
 		with_answer = session->answer_len > 0;
+		with_battery = session->battery_due && !with_answer; /* both do not fit */
+		session->battery_due &= !with_battery;
 		break;
 	case PUCK_CHANNEL:
 		if (len < 2 || payload[1] > CHANNEL_MAX) {
@@ -153,7 +159,7 @@ bool session_receive(struct session *session, const uint8_t frame[FRAME_SIZE], u
 	default:
 		break;
 	}
-	build_report(session, with_answer, reply);
+	build_report(session, with_answer, with_battery, reply);
 	session->answer_sent = with_answer;
 	session->last_number = number;
 	return true;

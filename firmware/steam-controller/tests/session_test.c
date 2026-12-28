@@ -176,6 +176,32 @@ static void test_pressure(void)
 	}
 }
 
+static void test_battery(void)
+{
+	const struct half none = { 0 };
+	const struct half low = { .battery = 20, .power = POWER_BATTERY };
+	const struct half high = { .battery = 90, .power = POWER_CHARGING };
+
+	assert(report_battery_level(0) == 0 && report_battery_level(2600) == 1);
+	assert(report_battery_level(3820) == 45 && report_battery_level(4300) == 100);
+	for (int mv = 2501; mv < 4400; mv++) {
+		assert(report_battery_level(mv) >= report_battery_level(mv - 1));
+	}
+	assert(!report_battery(&none, &none, session.battery));
+	assert(report_battery(&none, &high, session.battery) && session.battery[2] == 90);
+	assert(report_battery(&high, &none, session.battery) && session.battery[1] == 2);
+	assert(report_battery(&low, &high, session.battery) && session.battery[2] == 20);
+	assert(report_battery(&high, &low, session.battery) && session.battery[2] == 20);
+
+	/* Once, after the state, and not in the short reply to a command or beside an answer */
+	session.battery_due = true;
+	assert(RECEIVE(1, 0, 0xE3, 2, 1, 0x83, 0) && reply[0] == 49);
+	assert(RECEIVE(2, 0, 0xE3) && reply[0] == 49 + 27 + 2 && session.battery_due);
+	assert(RECEIVE(3, 0, 0xE3) && reply[0] == 66 && reply[4] == 6 && reply[5] == 0x45);
+	assert(reply[51] == 15 && reply[52] == 6 && reply[53] == 0x43 && reply[54] == 1 && reply[55] == 20);
+	assert(RECEIVE(4, 0, 0xE3) && reply[0] == 49);
+}
+
 int main(void)
 {
 	test_meeting();
@@ -184,6 +210,7 @@ int main(void)
 	test_steam_in_charge();
 	test_players();
 	test_pressure();
+	test_battery();
 	puts("all passed");
 	return 0;
 }

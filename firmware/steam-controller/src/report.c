@@ -2,7 +2,8 @@
 
 #include <string.h>
 
-#define REPORT_STATE 0x45
+#define REPORT_STATE   0x45
+#define REPORT_BATTERY 0x43 /* SDL's TritonBatteryStatus_t */
 
 /* Commands, as named in SDL's controller_constants.h */
 #define SET_SETTINGS   0x87
@@ -143,6 +144,46 @@ void report_two_players(const struct half *half, uint8_t sequence, uint32_t time
 	put16(&report[10], half->stick_x);
 	put16(&report[12], half->stick_y);
 	put_right_pad(report, half);
+}
+
+uint8_t report_battery_level(int millivolts)
+{
+	static const struct {
+		int16_t millivolts;
+		uint8_t percent;
+	} curve[] = {
+		{ 3300, 1 },  { 3610, 5 },  { 3690, 10 }, { 3730, 20 }, { 3770, 30 }, { 3800, 40 },
+		{ 3840, 50 }, { 3870, 60 }, { 3950, 70 }, { 4020, 80 }, { 4110, 90 }, { 4180, 100 },
+	};
+
+	if (millivolts < 2500) {
+		return 0;
+	}
+	if (millivolts <= curve[0].millivolts) {
+		return 1;
+	}
+	for (size_t i = 1; i < sizeof(curve) / sizeof(curve[0]); i++) {
+		const int from = curve[i - 1].millivolts;
+		const int below = curve[i - 1].percent;
+
+		if (millivolts < curve[i].millivolts) {
+			return below + (millivolts - from) * (curve[i].percent - below) /
+					       (curve[i].millivolts - from);
+		}
+	}
+	return 100;
+}
+
+bool report_battery(const struct half *a, const struct half *b, uint8_t report[BATTERY_SIZE])
+{
+	const struct half *const half =
+		a->battery == 0 || (b->battery != 0 && b->battery < a->battery) ? b : a;
+
+	memset(report, 0, BATTERY_SIZE); /* voltages, currents and temperature are not sent */
+	report[0] = REPORT_BATTERY;
+	report[1] = half->power;
+	report[2] = half->battery;
+	return half->battery != 0;
 }
 
 bool report_local_haptics(uint32_t now_ms)

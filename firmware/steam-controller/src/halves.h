@@ -31,6 +31,7 @@ struct halves {
 	bool other_here;
 	uint32_t other_ms; /* when the other half was heard last */
 	uint8_t sequence;  /* of our reports */
+	uint32_t battery_ms; /* when the battery was reported last */
 	uint8_t polls;
 	bool has_own;
 	bool has_right;

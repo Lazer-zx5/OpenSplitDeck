@@ -2,7 +2,7 @@
 
 Two controller halves with Steam Deck trackpads that an [OpenPuck](https://github.com/safijari/openpuck)
 sees as one 2026 Steam Controller, or as two. So far each half reads its pad with touch, pressure and
-haptics, and two push buttons. Sticks, triggers, the other buttons, the motion sensor and the battery
+haptics, two push buttons and its battery. Sticks, triggers, the other buttons and the motion sensor
 are not read yet.
 
 | | The OpenPuck sees |
@@ -14,24 +14,38 @@ are not read yet.
 Joining the halves always goes back to one player, and it stays that way when they are taken apart.
 
 Tried with one OpenPuck in Steam mode, both halves on a desk: 250 polls per second answered, and the
-halves exchange about 250 times per second. Switching the players took 0.04 to 0.7 seconds. Not tried yet:
-the joined contact, a body between the halves, and both halves in a game.
+halves exchange about 250 times per second. Switching the players took 0.04 to 0.7 seconds. The buttons
+and the joined contact work, also with both halves on batteries and no USB. Not tried yet: the magnetic
+connector, a body between the halves, and both halves in a game.
 
 ## Wiring
 
 The pad, pressure board and amplifier as in `../TestFW/trackpad-demo`. The rest is optional, each
-between its pin and GND. Nothing else may be on these pins, also not the pad's data ready wire: it
-would press the button.
+between its pin and GND. Nothing else may be on these pins. D3 is not used: the pad's data ready wire
+may stay on it, but never a button as well, that would short the pad's output.
 
 | Pin | |
 |-----|--------|
-| D3  | Steam button |
+| P0.09, the NFC1 pad under the board | Steam button |
 | D6  | A button |
 | P0.10, the NFC2 pad under the board | joined contact |
 
-The magnetic connector needs two crossed connections: the joined contact of each half to GND of the
-other. Everything else between the halves goes by radio. The firmware permanently sets the NFC pins to
+The magnetic connector joins GND to GND, and the joined contact of each half to GND of the other, see
+[the drawing](../../SteamDeckTrackPads/buttons-and-connector-wiring.png). Everything else between the halves goes by radio. The firmware permanently sets the NFC pins to
 normal ones.
+
+## Battery
+
+A lithium cell on BAT+ and BAT- under the board, measured by the board itself. **Load this firmware
+before connecting one:** it holds P0.14 low, without that the whole battery voltage reaches the ADC pin.
+`python pair.py status` shows the voltage, the level and `battery`, `charging` or `usb` (not charging).
+Steam gets the level every 2 seconds: with one player that of the emptier half, with two each its own.
+The level is estimated from the voltage, too high while charging, and means nothing without a battery.
+The board's own reading is a few percent off. Once per half: measure at BAT+ and BAT- with a meter, then
+`python pair.py battery 3814` with that number in millivolts, and the half keeps the correction.
+There is no off switch and no sleep yet.
+
+Both halves must run the same firmware.
 
 ## Loading
 
@@ -50,7 +64,14 @@ too: the right half first, because the left one also has to know its key. It nev
 from Valve. `python pair.py unpair` undoes it on both sides, `python pair.py status` shows the link.
 Pairing survives a restart, the USB cable then only supplies power.
 
-Green LED: connected. Blue LED: two players.
+The LED, each half shows its own:
+
+| Colour | |
+|---|---|
+| green | connected to the puck, halves apart, one player |
+| cyan (green and blue) | connected, two players |
+| red | halves joined, connected or not |
+| off, or blue with two players | looking for the puck |
 
 ## Pressing the pad
 
@@ -64,7 +85,9 @@ late tick is left out. The pad therefore also clicks when haptics are turned off
 
 Hold both buttons of either half for 2 seconds, or `python pair.py players 1` or `2`. The other half
 follows, and both keep the setting. The second controller appears after up to about 2 seconds, because
-the OpenPuck asks a silent slot only that often. Going back takes a fraction of a second.
+the OpenPuck asks a silent slot only that often. Going back takes a fraction of a second. It needs
+an OpenPuck with the fix from 2026-12-26 (dd6db02): older ones do not tell Steam that the second
+controller left, so it stays in the list.
 
 | | One player | Two players |
 |---|---|---|

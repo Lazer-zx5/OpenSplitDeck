@@ -25,6 +25,8 @@ struct session {
 	uint8_t prefix;
 
 	uint8_t report[REPORT_SIZE];
+	uint8_t battery[BATTERY_SIZE];
+	bool battery_due; /* goes out once, with the next poll that has room */
 	uint8_t answer[ANSWER_MAX];
 	uint8_t answer_len;  /* 0 = none */
 	bool answer_sent;    /* in the last reply */

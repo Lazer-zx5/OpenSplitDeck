@@ -8,9 +8,10 @@
 
 #define PLAYERS_SIZE 5
 #define GONE_MS      200 /* its buttons are let go then */
+#define BATTERY_MS   2000 /* between two battery reports, like the controller */
 #define SELDOM       8   /* polls between two comparisons with two players, 32 ms */
 
-_Static_assert(sizeof(struct half) == 14, "sent as it is, both halves run the same firmware");
+_Static_assert(sizeof(struct half) == 16, "sent as it is, both halves run the same firmware");
 
 /* The left half as a part of the right one's controller */
 static bool is_part(const struct halves *halves)
@@ -82,6 +83,17 @@ static void build_report(struct halves *halves, uint32_t now_ms)
 	}
 }
 
+static void report_power(struct halves *halves, uint32_t now_ms)
+{
+	const struct half *const own = &halves->half[halves->side];
+	const struct half *const other = halves->players.two ? own : &halves->half[!halves->side];
+
+	if (now_ms - halves->battery_ms >= BATTERY_MS) {
+		halves->battery_ms = now_ms;
+		halves->own.battery_due = report_battery(own, other, halves->own.battery);
+	}
+}
+
 bool halves_change_players(struct halves *halves, bool two)
 {
 	const struct players players = { .changes = halves->players.changes + 1, .two = two };
@@ -103,6 +115,7 @@ bool halves_update(struct halves *halves, const struct half *half, uint32_t now_
 		follow = set_players(halves, halves->players, false);
 	}
 	build_report(halves, now_ms);
+	report_power(halves, now_ms);
 	return follow;
 }
 
