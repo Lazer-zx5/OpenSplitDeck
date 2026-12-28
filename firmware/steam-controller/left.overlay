@@ -1,0 +1,7 @@
+/* The left half: build with -DEXTRA_DTC_OVERLAY_FILE=left.overlay */
+&pad {
+	side = "left";
+	/* Its pressure board is mirrored: the same wires reach the other electrode */
+	electrode-gpios = <&xiao_d 5 GPIO_ACTIVE_HIGH>,	/* A */
+			  <&xiao_d 4 GPIO_ACTIVE_HIGH>;	/* B */
+};

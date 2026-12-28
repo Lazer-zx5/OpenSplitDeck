@@ -27,7 +27,7 @@ The dongle joins both halves into one controller, so it decides what the PC sees
 | Motion sensor | the one on the Sense Plus | same | LSM6DSV16X, which also computes orientation |
 | Screen | 0.91 inch 128 x 32 on I2C | same | none |
 | Battery, power switch, magnets, pogo pins | same as OpenSplitDeck | same | one battery, magnetic charging puck |
-| Wire between joined halves | 2 pogo pins, serial | wished for, not built | not needed |
+| Contact between joined halves | 2 pogo pins, crossed: contact to GND | wished for, not built | not needed |
 
 Both amps share the same three sound wires. The voltage on each amp's SD pin selects left or right.
 The dongle is a plain XIAO nRF52840.

@@ -34,6 +34,9 @@ struct session {
 /* Starts looking for the puck. */
 void session_search(struct session *session);
 
+/* A poll that carries nothing else: the puck is silent for a while after the reply. */
+bool session_is_poll(const uint8_t frame[FRAME_SIZE]);
+
 /* Handles a received frame. True when `reply` must be sent on the channel the frame came from. */
 bool session_receive(struct session *session, const uint8_t frame[FRAME_SIZE], uint32_t now_ms,
 		     uint8_t reply[FRAME_SIZE]);

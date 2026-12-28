@@ -1,10 +1,12 @@
-"""Pairs the controller with an OpenPuck and changes its settings. Needs: pip install hidapi pyserial
+"""Pairs the halves with an OpenPuck and changes their settings. Needs: pip install hidapi pyserial
 
-  python pair.py            pair with the OpenPuck on this PC, in its first free slot
+  python pair.py            pair every half on USB with the OpenPuck on this PC, each in a free slot
   python pair.py unpair     undo that on both sides
   python pair.py status
   python pair.py players 2  each half is a controller of its own (1: both halves are one)
-  python pair.py turn 0     how the pad is mounted, 0 to 3 quarter turns
+  python pair.py turn 0     how the pad is mounted, 0 to 3 quarter turns (one half on USB)
+
+Both halves can be plugged in together, or one after the other: the right one first.
 
 A puck from Valve is never written to.
 """
@@ -14,6 +16,7 @@ import time
 
 BOARD = (0x2FE3, 0x0004)
 VALVE = 0x28DE
+HALF_SERIAL = "FXA99602"  # both halves, see main.c
 OPENPUCK_SERIAL = "FXB99602"  # OpenPuck/identity.cpp gives every OpenPuck a number like this
 PUCK_REPORT = 2  # feature report for the puck itself
 READ_SERIAL, WRITE_SLOT, READ_SLOT = 0xAE, 0xA2, 0xA3
@@ -37,6 +40,17 @@ def choose_slot(records, serial):
             if wanted(slot_record):
                 return number
     return None
+
+
+def key_for(slot_record, serial):
+    """Pairing again keeps the key, so the left half still knows the right one's."""
+    return slot_record[:8] if owner(slot_record) == serial else os.urandom(8)
+
+
+def right_key(records, left_serial):
+    """The key of the only other half that is paired with this puck, else None."""
+    others = [r for r in records if owner(r).startswith(HALF_SERIAL) and owner(r) != left_serial]
+    return others[0][:8] if len(others) == 1 else None
 
 
 def openpuck_slots(devices):
@@ -79,13 +93,9 @@ class Slot:
 
 
 class Board:
-    def __init__(self):
+    def __init__(self, port):
         import serial
-        from serial.tools import list_ports
-        ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
-        if len(ports) != 1:
-            raise SystemExit(f"Expected one controller on USB, found {ports or 'none'}")
-        self.port = serial.Serial(ports[0], 115200, timeout=2, write_timeout=2)
+        self.port = serial.Serial(port, 115200, timeout=2, write_timeout=2)
 
     def ask(self, command):
         self.port.reset_input_buffer()
@@ -100,6 +110,15 @@ class Board:
         raise SystemExit("The controller does not answer. Is steam-controller loaded on it?")
 
 
+def boards():
+    """The halves on USB, the right one first."""
+    from serial.tools import list_ports
+    found = [Board(p.device) for p in list_ports.comports() if (p.vid, p.pid) == BOARD]
+    if not 1 <= len(found) <= 2:
+        raise SystemExit(f"Expected one or two halves on USB, found {len(found)}")
+    return sorted(found, key=lambda b: b.ask("status")["side"], reverse=True)
+
+
 def find_slots():
     import hid
     slots = [Slot(path) for path in openpuck_slots(hid.enumerate(VALVE))]
@@ -110,38 +129,46 @@ def find_slots():
 
 
 def pair():
-    board = Board()
-    serial = board.ask("status")["serial"]
+    halves = boards()
     puck, slots = find_slots()
-    records = [slot.read() for slot in slots]
-    number = choose_slot(records, serial)
-    if number is None:
-        raise SystemExit("All slots are taken: " + ", ".join(map(owner, records)))
-    key = os.urandom(8)
-    slots[number].write(record(key, serial))
-    try:
-        board.ask("pair " + record(key, puck).hex())
-    except BaseException:
-        slots[number].write(records[number])
-        raise
-    print(f"Paired {serial} with {puck}, slot {number + 1}")
+    for board in halves:
+        status = board.ask("status")
+        serial = status["serial"]
+        records = [slot.read() for slot in slots]
+        number = choose_slot(records, serial)
+        if number is None:
+            raise SystemExit("All slots are taken: " + ", ".join(map(owner, records)))
+        key = key_for(records[number], serial)
+        slots[number].write(record(key, serial))
+        try:
+            board.ask("pair " + record(key, puck).hex())
+        except BaseException:
+            slots[number].write(records[number])
+            raise
+        print(f"Paired the {status['side']} half {serial} with {puck}, slot {number + 1}")
+        if status["side"] == "left":
+            other = right_key(records, serial)
+            if other:
+                board.ask("right " + other.hex())
+            else:
+                print("The right half is not paired yet. Pair it, then run this for the left one again")
     for _ in range(20):
         time.sleep(0.5)
-        if board.ask("status")["link"] == "up":
+        if all(board.ask("status")["link"] == "up" for board in halves):
             print("Connected")
             return
     print("Not connected yet. Bring them close together and check: python pair.py status")
 
 
 def unpair():
-    board = Board()
-    serial = board.ask("status")["serial"]
     _, slots = find_slots()
-    for slot in slots:
-        if owner(slot.read()) == serial:
-            slot.write(EMPTY)
-    board.ask("unpair")
-    print("Unpaired")
+    for board in boards():
+        serial = board.ask("status")["serial"]
+        for slot in slots:
+            if owner(slot.read()) == serial:
+                slot.write(EMPTY)
+        board.ask("unpair")
+        print(f"Unpaired {serial}")
 
 
 def main(words):
@@ -150,8 +177,12 @@ def main(words):
     elif words == ["unpair"]:
         unpair()
     elif words == ["status"] or (len(words) == 2 and words[0] in ("players", "turn")):
-        for name, value in Board().ask(" ".join(words)).items():
-            print(f"{name:9}{value}")
+        halves = boards()
+        if words[0] == "turn" and len(halves) != 1:
+            raise SystemExit("Plug in only the half whose pad you want to turn")
+        for board in halves:
+            for name, value in board.ask(" ".join(words)).items():
+                print(f"{name:9}{value}")
     else:
         raise SystemExit(__doc__)
 

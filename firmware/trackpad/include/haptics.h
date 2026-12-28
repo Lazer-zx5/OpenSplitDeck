@@ -33,7 +33,7 @@ struct haptics_effect {
 	uint16_t repeats;
 };
 
-/* 0, or -ENODEV without a motor for this pad. trackpad_init() calls this. */
+/* 0 or a negative error. trackpad_init() calls this. */
 int haptics_init(enum pad_side side);
 
 /*
@@ -49,6 +49,12 @@ int haptics_play(enum pad_side side, const struct haptics_effect *effect);
  * 0, -EINVAL, or -ENOTSUP for the others: 0x80 rumble and 0x88 stereo sound are for the grip motors.
  */
 int haptics_report(uint8_t report_id, const uint8_t *data, size_t len);
+
+/*
+ * Which pad of the controller this one stands for in haptics_report(), its own side at the start.
+ * A half that is a controller of its own is the right pad.
+ */
+void haptics_set_role(enum pad_side side, enum pad_side role);
 
 /* Overall volume of all pads, -24..6 dB. Starts at -3 like the 2026 controller. */
 void haptics_set_volume(int8_t db);

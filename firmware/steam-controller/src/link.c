@@ -11,7 +11,11 @@
 #include <zephyr/sys/util.h>
 
 #define SILENCE_MS 500 /* like the controller: then the puck is looked for again */
-#define SETTLE_US  15  /* the puck needs this to switch from sending to listening */
+#define SETTLE_US  15  /* the other side needs this to switch from sending to listening */
+
+/* The two addresses the radio listens to */
+#define TO_PUCK       0
+#define TO_OTHER_HALF 1
 
 struct haptic_report {
 	uint8_t id;
@@ -21,11 +25,11 @@ struct haptic_report {
 
 K_MSGQ_DEFINE(haptic_reports, sizeof(struct haptic_report), 16, 1);
 
-static struct session session;
-static bool has_key;
+static struct halves halves;
 static volatile bool off;
 static bool sending;
 static bool restart;
+static volatile bool state_due;
 static uint32_t heard_ms;
 static struct link_counts counts;
 static uint8_t received[FRAME_SIZE] __aligned(4);
@@ -37,6 +41,14 @@ static void play_reports(struct k_work *work)
 
 	ARG_UNUSED(work);
 	while (k_msgq_get(&haptic_reports, &report, K_NO_WAIT) == 0) {
+		/*
+		 * Steam's answer to a press is a tick at -4 dB, those for sliding have -9. It comes 10 to
+		 * 200 ms late, so the pad makes its own click and this one is left out.
+		 * shortcut: fits the strength set in Steam now, tell them apart otherwise if that changes
+		 */
+		if (report.id == 0x82 && report.len >= 3 && report.data[1] == 1 && (int8_t)report.data[2] > -7) {
+			continue;
+		}
 		(void)haptics_report(report.id, report.data, report.len); /* grip motors: none */
 	}
 }
@@ -65,65 +77,142 @@ static uint32_t reversed(const uint8_t base[4])
 
 static void listen(void)
 {
-	const uint32_t base = reversed(session.base);
+	const struct session *const session = halves_session(&halves);
+	const uint8_t *const key = halves_key(&halves);
 
-	if (off || !has_key) {
+	if (off || session == NULL) {
 		return;
 	}
-	NRF_RADIO->FREQUENCY = session.channel;
-	NRF_RADIO->BASE0 = base;
-	NRF_RADIO->PREFIX0 = __RBIT(session.prefix) >> 24;
+	NRF_RADIO->FREQUENCY = session->channel;
+	NRF_RADIO->BASE0 = reversed(session->base);
+	NRF_RADIO->PREFIX0 = __RBIT(session->prefix) >> 24;
+	NRF_RADIO->RXADDRESSES = BIT(TO_PUCK);
+	if (key != NULL) {
+		NRF_RADIO->BASE1 = reversed(key);
+		NRF_RADIO->PREFIX0 |= __RBIT(key[4]) >> 24 << 8;
+		NRF_RADIO->RXADDRESSES = BIT(TO_PUCK) | BIT(TO_OTHER_HALF);
+	}
 	NRF_RADIO->PACKETPTR = (uint32_t)received;
 	NRF_RADIO->TASKS_RXEN = 1;
 }
 
-/* Runs after every frame, received or sent. */
+static void stop(void)
+{
+	NRF_RADIO->TASKS_DISABLE = 1;
+	while (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled) {
+	}
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	(void)NRF_RADIO->EVENTS_DISABLED;
+	NVIC_ClearPendingIRQ(RADIO_IRQn);
+	sending = false;
+}
+
+static void transmit(uint8_t address)
+{
+	sending = true;
+	NRF_RADIO->TXADDRESS = address;
+	NRF_RADIO->PACKETPTR = (uint32_t)reply;
+	NRF_RADIO->TASKS_TXEN = 1;
+}
+
+static void state_is_due(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	state_due = true;
+	NVIC_SetPendingIRQ(RADIO_IRQn);
+}
+
+static K_TIMER_DEFINE(pause, state_is_due, NULL);
+
+/* Both halves play the part of the controller that they are now. */
+static void haptics_role(void)
+{
+	haptics_set_role(halves.side, halves.players.two ? PAD_RIGHT : halves.side);
+}
+
+/* Handles the received frame. True when `reply` must be sent to `address`. */
+static bool answer(uint8_t address)
+{
+	const uint32_t now_ms = k_uptime_get_32();
+	bool send_state;
+	bool follow;
+	bool replies;
+
+	if (address == TO_OTHER_HALF) {
+		counts.other_half++;
+		replies = halves_other_frame(&halves, received, now_ms, reply, &follow);
+		haptics_role();
+		if (follow) {
+			heard_ms = now_ms;
+		}
+		return replies;
+	}
+	heard_ms = now_ms;
+	counts.heard++;
+	replies = halves_puck_frame(&halves, received, now_ms, reply, &send_state);
+	if (send_state) {
+		k_timer_start(&pause, K_USEC(HALVES_PAUSE_US), K_NO_WAIT);
+	}
+	counts.answered += replies;
+	return replies;
+}
+
+/* Runs after every frame, received or sent, and when something else must be done with the radio. */
 static void radio_done(const void *arg)
 {
+	const uint8_t address = NRF_RADIO->RXMATCH;
 	const bool was_sending = sending;
 
 	ARG_UNUSED(arg);
-	sending = false;
 	if (restart) {
 		restart = false;
-		NRF_RADIO->TASKS_DISABLE = 1;
-		while (NRF_RADIO->STATE != RADIO_STATE_STATE_Disabled) {
-		}
-		NRF_RADIO->EVENTS_DISABLED = 0;
-		(void)NRF_RADIO->EVENTS_DISABLED;
+		stop();
 		listen();
+		return;
+	}
+	if (NRF_RADIO->EVENTS_DISABLED == 0) {
+		if (state_due && !sending && !off && halves_session(&halves) != NULL) {
+			stop();
+			halves_state(&halves, reply);
+			transmit(TO_OTHER_HALF);
+		}
+		state_due = false;
 		return;
 	}
 	NRF_RADIO->EVENTS_DISABLED = 0;
 	(void)NRF_RADIO->EVENTS_DISABLED;
+	sending = false;
 	if (was_sending) {
 		listen();
 		return;
 	}
 	if (NRF_RADIO->CRCSTATUS == 0) {
-		counts.damaged += session.linked;
+		counts.damaged += link_is_up();
 		listen();
 		return;
 	}
-	heard_ms = k_uptime_get_32();
-	counts.heard++;
-	if (!session_receive(&session, received, heard_ms, reply)) {
+	if (!answer(address)) {
 		listen();
 		return;
 	}
 	k_busy_wait(SETTLE_US);
-	sending = true;
-	counts.answered++;
-	NRF_RADIO->PACKETPTR = (uint32_t)reply;
-	NRF_RADIO->TASKS_TXEN = 1;
+	transmit(address);
 }
 
-/* Looks for the puck from the start. Call with interrupts locked. */
-static void search(void)
+/* Another conversation from now on, or the same from the start. Call with interrupts locked. */
+static void follow_session(void)
 {
-	session_search(&session);
+	heard_ms = k_uptime_get_32();
 	restart = true;
 	NVIC_SetPendingIRQ(RADIO_IRQn);
+}
+
+static void search(void)
+{
+	if (halves_session(&halves) != NULL) {
+		session_search(halves_session(&halves));
+	}
+	follow_session();
 }
 
 static int start_crystal(void)
@@ -143,16 +232,19 @@ static int start_crystal(void)
 	return result;
 }
 
-int link_init(const char *serial)
+int link_init(enum pad_side side, const char *serial, struct players players)
 {
 	const int err = start_crystal();
 
 	if (err < 0) {
 		return err;
 	}
-	session.serial = serial;
-	session.report[0] = 0x45; /* nothing touched, until the first link_update() */
-	session_search(&session);
+	halves.side = side;
+	halves.players = players;
+	halves.own.serial = serial;
+	halves.right.serial = serial;
+	haptics_role();
+	(void)halves_update(&halves, &(struct half){ 0 }, 0); /* nothing touched yet */
 
 	NRF_RADIO->MODE = RADIO_MODE_MODE_Ble_2Mbit;
 	NRF_RADIO->MODECNF0 = RADIO_MODECNF0_RU_Fast << RADIO_MODECNF0_RU_Pos;
@@ -163,8 +255,6 @@ int link_init(const char *serial)
 	NRF_RADIO->CRCCNF = RADIO_CRCCNF_LEN_Two;
 	NRF_RADIO->CRCPOLY = 0x11021;
 	NRF_RADIO->CRCINIT = 0xFFFF;
-	NRF_RADIO->TXADDRESS = 0;
-	NRF_RADIO->RXADDRESSES = 1;
 	NRF_RADIO->SHORTS = RADIO_SHORTS_READY_START_Msk | RADIO_SHORTS_END_DISABLE_Msk;
 	NRF_RADIO->INTENSET = RADIO_INTENSET_DISABLED_Msk;
 	IRQ_CONNECT(RADIO_IRQn, 1, radio_done, NULL, 0);
@@ -172,25 +262,46 @@ int link_init(const char *serial)
 	return 0;
 }
 
-void link_set_key(const uint8_t key[KEY_SIZE])
+void link_set_keys(const uint8_t *own, const uint8_t *right)
 {
 	const unsigned int lock = irq_lock();
 
-	has_key = key != NULL;
-	if (has_key) {
-		memcpy(session.key, key, KEY_SIZE);
-	}
+	halves_set_keys(&halves, own, right);
 	off = false;
-	search();
+	follow_session();
 	irq_unlock(lock);
 }
 
-void link_update(const uint8_t report[REPORT_SIZE])
+void link_change_players(bool two)
 {
 	const unsigned int lock = irq_lock();
 
-	memcpy(session.report, report, REPORT_SIZE);
-	if (session.linked && k_uptime_get_32() - heard_ms > SILENCE_MS) {
+	if (halves_change_players(&halves, two)) {
+		follow_session();
+	}
+	haptics_role();
+	irq_unlock(lock);
+}
+
+struct players link_players(void)
+{
+	const unsigned int lock = irq_lock();
+	const struct players players = halves.players;
+
+	irq_unlock(lock);
+	return players;
+}
+
+void link_update(const struct half *half)
+{
+	const unsigned int lock = irq_lock();
+	const struct session *session;
+
+	if (halves_update(&halves, half, k_uptime_get_32())) {
+		follow_session();
+	}
+	session = halves_session(&halves);
+	if (session != NULL && session->linked && k_uptime_get_32() - heard_ms > SILENCE_MS) {
 		search();
 	}
 	irq_unlock(lock);
@@ -212,11 +323,22 @@ void link_wake(void)
 
 bool link_is_up(void)
 {
-	return has_key && !off && session.linked;
+	const struct session *const session = halves_session(&halves);
+
+	/* As a part of the right half's controller this half needs the right one */
+	return !off && session != NULL && session->linked &&
+	       (session == &halves.own || halves.other_here);
+}
+
+bool link_has_other_half(void)
+{
+	return halves.other_here;
 }
 
 struct link_counts link_counts(void)
 {
-	counts.channel = session.channel;
+	const struct session *const session = halves_session(&halves);
+
+	counts.channel = session != NULL ? session->channel : 0;
 	return counts;
 }

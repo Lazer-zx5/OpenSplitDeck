@@ -28,10 +28,7 @@
 #define MEASURE_TIMEOUT_MS 10
 #define BASELINE_SCANS     32
 
-/*
- * Chip lines in physical order, see SteamDeckTrackPads/PINOUT.md
- * shortcut: traced on the right pad only, needs a table per side if the left pad differs
- */
+/* Chip lines in physical order, the same on both pads, see SteamDeckTrackPads/PINOUT.md */
 static const uint8_t rows[PAD_ROWS] = { 4, 5, 6, 7, 8, 9, 10, 16 };
 static const uint8_t cols[PAD_COLS] = { 21, 22, 23, 27, 28, 29, 30, 31 };
 
@@ -133,9 +130,14 @@ static int measure(enum pad_side side, uint8_t row, const uint8_t sense[ADC_COUN
 	return 0;
 }
 
-static int scan(enum pad_side side, int32_t out[PAD_ROWS][PAD_COLS])
+/* Measures the rows from first to last that are not in `done` yet, about 1.5 ms each. */
+static int scan(enum pad_side side, int first, int last, uint32_t *done,
+		int32_t out[PAD_ROWS][PAD_COLS])
 {
-	for (int r = 0; r < PAD_ROWS; r++) {
+	for (int r = MAX(first, 0); r <= MIN(last, PAD_ROWS - 1); r++) {
+		if (*done & BIT(r)) {
+			continue;
+		}
 		for (int c = 0; c < PAD_COLS; c += ADC_COUNT) {
 			int err = measure(side, rows[r], &cols[c], &out[r][c]);
 
@@ -143,6 +145,7 @@ static int scan(enum pad_side side, int32_t out[PAD_ROWS][PAD_COLS])
 				return err;
 			}
 		}
+		*done |= BIT(r);
 	}
 	return 0;
 }
@@ -169,7 +172,9 @@ int touchpad_init(enum pad_side side)
 	k_msleep(MEASURE_TIMEOUT_MS);
 
 	for (int i = 0; i < BASELINE_SCANS; i++) {
-		err = scan(side, reading);
+		uint32_t done = 0;
+
+		err = scan(side, 0, PAD_ROWS - 1, &done, reading);
 		if (err != 0) {
 			return err;
 		}
@@ -189,24 +194,35 @@ int touchpad_init(enum pad_side side)
 
 int touchpad_read(enum pad_side side, bool *touched, uint16_t *x, uint16_t *y)
 {
-	int32_t drop[PAD_ROWS][PAD_COLS];
+	struct position *const position = &pads[side].position;
+	int32_t reading[PAD_ROWS][PAD_COLS];
+	int32_t drop[PAD_ROWS][PAD_COLS] = { 0 };
+	uint32_t done = 0;
+	uint32_t before;
 	int64_t elapsed_ms;
-	int err = scan(side, drop);
 
-	if (err != 0) {
-		return err;
-	}
-	for (int r = 0; r < PAD_ROWS; r++) {
-		for (int c = 0; c < PAD_COLS; c++) {
-			drop[r][c] = pads[side].baseline[r][c] / (int32_t)BIT(REST_SHIFT) -
-				     drop[r][c];
+	/* A finger only needs the two rows on either side of it. Without one, read them all. */
+	do {
+		const int first = position->touched ? position->row - 2 : 0;
+		const int last = position->touched ? position->row + 2 : PAD_ROWS - 1;
+		int err;
+
+		before = done;
+		err = scan(side, first, last, &done, reading);
+		if (err != 0) {
+			return err;
 		}
-	}
+		for (int r = 0; r < PAD_ROWS; r++) {
+			for (int c = 0; c < PAD_COLS && (done & BIT(r)); c++) {
+				drop[r][c] = pads[side].baseline[r][c] / (int32_t)BIT(REST_SHIFT) -
+					     reading[r][c];
+			}
+		}
+		*touched = done == before ? position->touched : position_find(position, drop, x, y);
+	} while (done != before);
 
 	elapsed_ms = k_uptime_delta(&pads[side].read_at); /* not inside MIN, which runs it twice */
-	*touched = position_find(&pads[side].position, drop, x, y);
-	position_smooth(&pads[side].position, *touched,
-			(int)MIN(elapsed_ms, INT_MAX), x, y);
+	position_smooth(position, *touched, (int)MIN(elapsed_ms, INT_MAX), x, y);
 	if (!*touched) {
 		position_learn_rest(pads[side].baseline, drop);
 	}

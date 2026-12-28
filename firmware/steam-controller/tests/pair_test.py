@@ -28,6 +28,15 @@ assert pair.choose_slot([OTHER, pair.EMPTY, MINE, pair.EMPTY], "FXA9960212345") 
 assert pair.choose_slot([OTHER, pair.EMPTY], "FXA9960212345") == 1
 assert pair.choose_slot([OTHER, OTHER], "FXA9960212345") is None
 
+LEFT = pair.record(b"leftleft", "FXA9960200001")
+RIGHT = pair.record(b"rightkey", "FXA9960200002")
+VALVES = pair.record(b"valvekey", "FXA9912345678")
+assert pair.key_for(RIGHT, "FXA9960200002") == b"rightkey"
+assert len(pair.key_for(pair.EMPTY, "FXA9960200002")) == 8
+assert pair.right_key([VALVES, RIGHT, LEFT, pair.EMPTY], "FXA9960200001") == b"rightkey"
+assert pair.right_key([VALVES, LEFT, pair.EMPTY], "FXA9960200001") is None
+assert pair.right_key([RIGHT, MINE, LEFT], "FXA9960200001") is None  # which one is it?
+
 valve = [device("FXB9912345678", i) for i in range(2, 6)]
 open_one = [device("FXB99602ABCDE", i) for i in (3, 2, 5, 4)] + [device("FXB99602ABCDE", 6, 2)]
 assert refused([]) and refused(valve)

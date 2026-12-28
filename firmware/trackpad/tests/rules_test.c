@@ -204,6 +204,22 @@ int main(void)
 	assert(out.x == -6400 && out.y == 100);
 	settings.quarter_turns = 0;
 
+	/* No ticks when Steam makes them, and the click shows in the reported pressure at once */
+	settings.tick_travel = 0;
+	ticks = 0;
+	reading(false, 0, 0, 0);
+	for (int x = 0; x < 30000; x += 1000) {
+		reading(true, x, 0, 0);
+	}
+	assert(ticks == 0);
+	for (int press = 0; !out.clicked; press += 5) {
+		assert(press < 5000);
+		reading(true, 0, 0, press);
+	}
+	assert(out.pressure >= (settings.click_pressure + 8) * INT16_MAX / 100);
+	reading(false, 0, 0, 0);
+	clicks = 8;
+
 	settings.local_haptics = false;
 	hold(5000, 15);
 	assert(out.clicked && clicks == 8);

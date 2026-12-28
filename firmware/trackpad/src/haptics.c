@@ -118,6 +118,7 @@ static struct voice voices[PAD_SIDES][VOICES];
 static struct script playing_scripts[PAD_SIDES];
 static struct stream streams[PAD_SIDES];
 static bool ready[PAD_SIDES];
+static enum pad_side roles[PAD_SIDES] = { [PAD_LEFT] = PAD_LEFT, [PAD_RIGHT] = PAD_RIGHT };
 static float volume = 0.7079f; /* -3 dB */
 
 static float from_db(int db)
@@ -415,7 +416,7 @@ static uint16_t le16(const uint8_t *p)
 static bool is_for(enum pad_side side, uint8_t code)
 {
 	code &= 0x7F;
-	return code == (side == PAD_RIGHT ? 1 : 0) || code == 2 || code == 6;
+	return code == (roles[side] == PAD_RIGHT ? 1 : 0) || code == 2 || code == 6;
 }
 
 static int pulse_report(enum pad_side side, const uint8_t *data)
@@ -478,8 +479,8 @@ static int stream_report(enum pad_side side, uint8_t report_id, const uint8_t *d
 		len = data[0] + 1u;
 		data++;
 	}
-	if (code != 5 && !(code == 3 && side == PAD_LEFT) &&
-	    !(code == 4 && side == PAD_RIGHT && control)) {
+	if (code != 5 && !(code == 3 && roles[side] == PAD_LEFT) &&
+	    !(code == 4 && roles[side] == PAD_RIGHT && control)) {
 		return 0;
 	}
 	if (control && data[0] == 2 && (data[2] > 11 || (data[2] & 3) == 0)) {
@@ -557,6 +558,11 @@ static int play_report(enum pad_side side, uint8_t report_id, const uint8_t *dat
 		break;
 	}
 	return haptics_play(side, &effect);
+}
+
+void haptics_set_role(enum pad_side side, enum pad_side role)
+{
+	roles[side] = role;
 }
 
 int haptics_report(uint8_t report_id, const uint8_t *data, size_t len)

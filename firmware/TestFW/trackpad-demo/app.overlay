@@ -4,10 +4,11 @@
 };
 
 / {
-	pad-motor {
-		compatible = "opensplitdeck,pad-motor";
-		side = "right";
-		pwm = <&pwm1>;
-		gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;	/* D6: see SteamDeckTrackPads/motor-wiring.png */
+	pad-amplifier {	/* see SteamDeckTrackPads/amplifier-wiring.png */
+		compatible = "opensplitdeck,pad-amplifier";
+		i2s = <&i2s0>;
+		bclk-gpios = <&xiao_d 1 GPIO_ACTIVE_HIGH>;
+		lrclk-gpios = <&xiao_d 0 GPIO_ACTIVE_HIGH>; /* on D1 it disturbs electrode A on D4 */
+		din-gpios = <&xiao_d 2 GPIO_ACTIVE_HIGH>;
 	};
 };

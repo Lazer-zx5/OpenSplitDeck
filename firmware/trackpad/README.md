@@ -12,7 +12,7 @@ struct trackpad_state pad;
 
 int err = trackpad_init(PAD_RIGHT);           /* fingers off for half a second */
 while (err == 0) {
-	err = trackpad_read(PAD_RIGHT, &pad); /* about 16 ms, plays its own ticks and clicks */
+	err = trackpad_read(PAD_RIGHT, &pad); /* 12 to 16 ms, plays its own ticks and clicks */
 	/* pad.x, pad.y, pad.pressure, pad.touched, pad.clicked, pad.mouse_x, pad.mouse_y */
 }
 ```
@@ -42,8 +42,8 @@ All fields are described in [`include/trackpad.h`](include/trackpad.h) and [`inc
 
 1. In `CMakeLists.txt`, before `find_package(Zephyr ...)`: `list(APPEND EXTRA_ZEPHYR_MODULES <path to this folder>)`
 2. In `prj.conf`: `CONFIG_TRACKPAD=y`
-3. In the overlay: the `pad` node with `electrode-gpios`, and the `opensplitdeck,pad-motor` node, as in [`trackpad-demo/app.overlay`](../TestFW/trackpad-demo/app.overlay) and [`pad-test/app.overlay`](../TestFW/pad-test/app.overlay). Both nodes say which `side` they are. `pwm` picks the motor's PWM unit: leave that unit disabled, and give each motor its own.
-4. For a second pad: another `cirque,1ca037` node with its own chip select and electrodes, and another motor node, both with the other `side`.
+3. In the overlay: the `pad` node with `electrode-gpios`, and the `opensplitdeck,pad-amplifier` node, as in [`trackpad-demo/app.overlay`](../TestFW/trackpad-demo/app.overlay) and [`pad-test/app.overlay`](../TestFW/pad-test/app.overlay). The pad says which `side` it is. Leave the amplifier's I2S unit disabled, the module drives it. The PWM units stay free.
+4. For a second pad: another `cirque,1ca037` node with its own chip select, electrodes and the other `side`. Both amplifiers share the three sound wires: SD on Vin plays the left pad, SD through 210k to 3V3 the right one (not tried).
 
 Zephyr's ADC driver can be used from other threads: the module waits for it and holds it off for 1.7 ms twice per reading.
 
@@ -81,9 +81,12 @@ The rules come from [sc26re](https://github.com/mwdmwd/sc26re), which reverse-en
 
 ## What differs
 
-- The transistor pushes the motor one way only, so haptics are weaker than with an amplifier. For the MAX98357A, replace `src/haptics_transistor.c`, see `src/haptics_output.h`.
-- About 60 readings a second, half that with two pads. The controller reports about every 4 ms.
+- Haptics need a MAX98357A amplifier per motor (`SteamDeckTrackPads/amplifier-wiring.png`). Its strength is limited to 1.8 V, 220 mA in the motor, because the motor's own limit is unknown (`STRONGEST` in `src/haptics_amplifier.c`). For other hardware see `src/haptics_output.h`.
+- The amplifier takes up to 7.5 ms to wake, so the first tick after a second of silence comes about 8 ms later. Awake it takes about 2.4 mA, waiting 0.34 mA (datasheet).
+- Tones are 0.8 % lower than asked: the chip's clock gives 3968 instead of 4000 samples a second.
+- About 75 readings a second with a finger on the pad, 60 without, half that with two pads. The controller reports about every 4 ms.
 - A click needs a touch, and the reading just before a touch counts as no press. Otherwise a hand picking up the pad looked like a press. The sensor is also read in both directions, because a hand on its wires changes them differently than a press. This helps but is not perfect: keep those wires short, shielded and out of reach. A light touch without a click also counts as no press after some seconds.
+- Keep the pads off wireless chargers, also mouse charging pads. Their search pulse blinds the pressure sensor for 0.1 s about once a second, and fast clicks then stick.
 - Full pressure is one user's setting, not a force in grams. Set `full_press` per pad.
 - Not included: grip rumble (0x80) and stereo sound (0x88). On the controller both go to the grip motors, not to the pads. `haptics_report()` answers them with `-ENOTSUP`, so a firmware with grip motors can play them itself.
 - Script 16 is a recorded scream on the controller. Here three sweeps imitate its pitch and strength, the recording is Valve's.
@@ -95,7 +98,7 @@ The rules come from [sc26re](https://github.com/mwdmwd/sc26re), which reverse-en
 - `mouse_x` and `mouse_y` can exceed the -127 to 127 of a USB mouse report. The controller sends the rest with the next report, here the firmware must do that.
 - The controller holds the position back while a finger lifts. Here only the smoothing does.
 - One finger only.
-- Two pads were only tested as one real pad connected as both. The left pad is not traced yet, its lines may be in another order (`src/touchpad.c`).
+- Two pads were only tested as one real pad connected as both. The left pad works on its own board: touch, motor and direction (`quarter_turns` 1 in its holder). Its electrodes are swapped in software, clicks were not checked separately.
 - Asleep, the chip should take about 10 uA instead of 1 mA by its datasheet. Its power bits confirm that it is off, the current was not measured. The SPI bus and the ADC are left to the firmware.
 
 ## What differs from OpenSplitDeck

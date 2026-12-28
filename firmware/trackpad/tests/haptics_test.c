@@ -83,6 +83,13 @@ static void check_scripts(void)
 		}
 		assert(peak > 0.0f || id == 13);
 	}
+	/* A left half that is a controller of its own plays what is meant for the right pad */
+	haptics_set_role(PAD_LEFT, PAD_RIGHT);
+	assert(REPORT(0x82, 0, 1, 0) == 0 && !haptics_active(PAD_LEFT));
+	assert(REPORT(0x82, 1, 1, 0) == 0 && haptics_active(PAD_LEFT));
+	haptics_set_role(PAD_LEFT, PAD_LEFT);
+	listen(PAD_LEFT, &peak);
+	listen(PAD_RIGHT, &peak);
 	assert(REPORT(0x85, 1, 14, 0) == 0 && REPORT(0x82, 1, 0, 0) == 0);
 	assert(!haptics_active(PAD_RIGHT)); /* off ends a script */
 	assert(REPORT(0x85, 1, 0, 0) == -EINVAL && REPORT(0x85, 1, 17, 0) == -EINVAL);

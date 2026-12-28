@@ -11,9 +11,9 @@
 /* What one pad remembers between readings. Starts as zeros. */
 struct position {
 	bool touched;
+	int row; /* the strongest crossing's, while touched */
 	bool smoothing;
-	int recent[2][3];
-	int next;
+	bool held;
 	float last[2];
 	float speed[2];
 	float shown[2];
@@ -33,8 +33,8 @@ bool position_find(struct position *p, const int32_t drop[PAD_ROWS][PAD_COLS], u
 void position_learn_rest(int32_t rest[PAD_ROWS][PAD_COLS], const int32_t drop[PAD_ROWS][PAD_COLS]);
 
 /*
- * Steadies the position. Call once per reading, touched or not, elapsed_ms after the last. Single bad readings are dropped
- * and shaking is smoothed, less so the faster the finger moves. Delays a slide by about 30 ms.
+ * Steadies the position. Call once per reading, touched or not, elapsed_ms after the last. A single
+ * reading far away is dropped and shaking is smoothed, less so the faster the finger moves.
  */
 void position_smooth(struct position *p, bool touched, int elapsed_ms, uint16_t *x, uint16_t *y);
 

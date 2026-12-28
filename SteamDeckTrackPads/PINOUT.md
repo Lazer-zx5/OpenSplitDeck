@@ -18,7 +18,10 @@ Contact 1 is the end nearest the chip (our numbering, not Valve's).
 | 11 | Ground | 2, 47 | |
 | 12 | unknown | | |
 
-Left pad: not traced. Do not assume it matches.
+Left pad: wired by the user to the same contacts on a second XIAO nRF52840, 2026-12-27. `pad-test` read chip ID 0x5A 100/100 times, with the same registers 00-06 as the right pad, so contacts 1, 2, 3, 5, 6 and 7 match.
+The left pad has the same 16 touch lines in the same order, and a finger drops the reading by about 2500. Held by the user as in the left half, touch side facing you: lines 21 to 31 run right to left, lines 4 to 16 run top to bottom. That is the right pad turned by 90 degrees, not mirrored (cable side not recorded).
+`trackpad-demo` runs on it unchanged at 59 readings a second with 3 quarter turns (270 degrees) while held loose; the user confirmed smooth tracking on 2026-12-27. In its holder it needs 1 quarter turn (user confirmed).
+2026-12-27: its motor works through a MAX98357A, wired as on the right. Its pressure electrodes seem mirrored: untouched, D4 and D5 read 39780 and 54515, the right pad 53700 and 39770. `left.overlay` swaps them. Pressing the left pad is not tested yet.
 
 ## Confirmed on hardware
 
@@ -46,7 +49,7 @@ Directions, touch side facing you and held as the user held it (cable side not r
 
 Sleep, 2026-12-26: writing 0 to register 0x50 switches the ADC off. Register 0x06 then reads 20 instead of 26 (ADC_Active and ADC_Idle clear). Datasheet IC-DS-110811: 1 mA active, 5 to 10 uA plus 1 uA shut down, 3 us to wake.
 
-Noise on the pressure wires, 2026-12-26: a burst about every 1.15 s lasts up to 0.1 s and swings single samples by up to 11 %. It stays with the touch chip off and with interrupts held off, the source is unknown. It moved the zero point during a press, so clicks hung after the release. It is one steady tone. Its frequency fits 6.78 MHz, and also 1.22, 2.78 and others 4 MHz apart, so a transmitter near the board is suspected (phone, wireless charger), not confirmed. `pressure.c` times its 32 cycles exactly and weights them smoothly, which cancels the tone: the error stays below 30 where a click is about 200. Interrupts between the cycles spoil this, so they wait for up to 60 us. An hour later the bursts were 3 to 8 times stronger, with the old sampling as well, and moved the level itself by up to 12 %. Such readings are dropped, so pressure pauses during a strong burst.
+Noise on the pressure wires, 2026-12-26: a burst about every 1.15 s lasts up to 0.1 s and swings single samples by up to 11 %. It stays with the touch chip off and with interrupts held off. Source, found 2026-12-27: the setup was lying on a wireless mouse charging pad, and the bursts stopped when it was moved off. Keep the pads away from wireless chargers: no cycle time tried reads through a strong burst, and a release during one is noticed late, so fast clicks stick. It moved the zero point during a press, so clicks hung after the release. It is one steady tone. Its frequency fits 6.78 MHz, and also 1.22, 2.78 and others 4 MHz apart. `pressure.c` times its 32 cycles exactly and weights them smoothly, which cancels the tone: the error stays below 30 where a click is about 200. Interrupts between the cycles spoil this, so they wait for up to 60 us. An hour later the bursts were 3 to 8 times stronger, with the old sampling as well, and moved the level itself by up to 12 %. Such readings are dropped, so pressure pauses during a strong burst.
 
 Steady weight, 2026-12-26: 30 s without drift (medians within 4 of 53598), flicker about 10 per reading. The reported pressure is smoothed for small changes, clicks are not. Averaging 4 ADC samples per step cut the flicker only to 6.5 and needs other cycle times, so it is not used.
 
@@ -71,6 +74,8 @@ Repeated 2026-12-26 with the late-answer fix and the new touch limits, 82 readin
 The motor shared the pad's 3V3 supply in these runs; whether that causes the false touches is not tested.
 
 iFixit calls the Steam Deck LCD's touchpad motor a "voice coil", like a speaker (ifixit.com/News/57101). The driver chip is not named in any source found. Open-source firmware for the 2026 Steam Controller (github.com/mwdmwd/sc26re) plays its touchpad haptics as a 4 kHz audio-like signal over PWM. A small speaker amplifier is therefore probably a closer match than an LRA driver such as the DRV2605L.
+
+From 2026-12-27 the firmware drives each motor through a MAX98357A amplifier (`amplifier-wiring.png`). The transistor circuit above is only for the older tests `pad-buzz` and `pad-demo`. LRC must not be on D1 (P0.03): it sits next to D4 (P0.04), and there it made electrode A 6 times noisier, so clicks came late and stuck. On D0 it does not. SD goes straight to 3V3: through 1M, as on Adafruit's board, it would get only 0.30 V, and the chip may need up to 0.355 V to turn on.
 
 ## Pressure sensing (right pad)
 

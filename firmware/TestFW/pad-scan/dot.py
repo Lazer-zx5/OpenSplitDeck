@@ -39,6 +39,10 @@ def near_corner(pos):
     return bool((np.abs(pos - 3.5) > 2).all())
 
 
+def is_new(pos, found):
+    return all(np.abs(pos - other).max() > 3 for other in found)
+
+
 def orientation(top_left, top_right, bottom_left):
     """Work out ORIENT from three corner touches, or None if they do not fit together."""
     right, down = top_right - top_left, bottom_left - top_left
@@ -72,10 +76,18 @@ def run(pad, corners, save):
     gain = scan.pick_gain(pad.scan)
     base = np.mean([pad.scan(gain) for _ in range(20)], axis=0)
     frames, held, found, orient, last = [base], [], [], ORIENT, None
+    note = ""
 
     while is_open:
         if corners and len(found) < 3:
-            label["text"] = f"Hold the {CORNERS[len(found)]} corner for a second, then lift"
+            name = CORNERS[len(found)]
+            label["text"] = f"{note}\n{len(found) + 1} of 3: " + (
+                f"touch the {name} corner" if not held else
+                "keep holding..." if len(held) < 5 else "got it, now LIFT your finger")
+            x, y = PAD + SIZE * ("RIGHT" in name), PAD + SIZE * ("BOTTOM" in name)
+            canvas.delete("target")
+            canvas.create_oval(x - 70, y - 70, x + 70, y + 70, tags="target",
+                               fill="#fd5" if not held else "#5f9", outline="")
         elif not held:
             label["text"] = "Move your finger on the pad"
         frame = pad.scan(gain)
@@ -85,16 +97,22 @@ def run(pad, corners, save):
             base = base + 0.05 * (frame - base)  # follow slow drift while untouched
             if held and corners and len(found) < 3 and len(held) >= 5:
                 spot = np.median(held, axis=0)
-                if near_corner(spot):
+                if not near_corner(spot):
+                    note = "That was not close enough to a corner"
+                elif not is_new(spot, found):
+                    note = "Same corner as before, go to the marked one"
+                else:
+                    note = f"{CORNERS[len(found)]} saved"
                     found.append(spot)
-                print(CORNERS[len(found) - 1] if near_corner(spot) else "Ignored, not a corner:",
-                      spot.round(2), flush=True)
+                print(note, spot.round(2), flush=True)
                 if len(found) == 3:
                     orient = orientation(*found) or orient
                     if orientation(*found) is None:
-                        print("Those corners do not fit together, starting again", flush=True)
+                        note = "Those corners do not fit together, starting again"
+                        print(note, flush=True)
                         found = []
                     else:
+                        canvas.delete("target")
                         print("ORIENT =", orient, flush=True)
             if held and save:
                 np.save(save, frames)
@@ -137,6 +155,8 @@ def self_test():
                 assert to_pad(grid(0, 7), orient) == (0, 1023)
     assert near_corner(np.array([0.9, 6.2])) and not near_corner(np.array([4.07, 3.75]))
     assert not near_corner(np.array([0, 3]))
+    assert is_new(np.array([0.9, 0.8]), [np.array([6.1, 1.5])])
+    assert not is_new(np.array([6.3, 1.2]), [np.array([6.1, 1.5])])
     assert orientation(np.zeros(2), np.array([6, 0]), np.array([6, 1])) is None
     print("All checks passed")
 

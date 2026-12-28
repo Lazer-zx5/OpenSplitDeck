@@ -14,7 +14,7 @@
 
 /* The sensor flickers by about 10. The reported pressure follows small changes slowly, for a steady
  * weight, and changes of this size at once. Clicks do not use it, light ones would get lost. */
-#define SHOWN_FAST 60.0f
+#define SHOWN_FAST 30.0f
 #define SHOWN_SLOW 0.05f /* slowest part of the full speed */
 
 /*
@@ -90,7 +90,7 @@ static void mouse_step(struct rules *r, bool touched, float dx, float dy)
 
 static void tick_step(struct rules *r, const struct trackpad_settings *settings, bool touched)
 {
-	if (!touched) {
+	if (!touched || settings->tick_travel == 0) {
 		return;
 	}
 	if (!r->touched) {
@@ -175,8 +175,11 @@ static uint16_t update_press(struct rules *r, const struct trackpad_settings *se
 	clicked = r->clicked ? level > fmaxf(point - CLICK_PLAY, 0.0f)
 			     : level >= fminf(point + CLICK_PLAY, 1.0f);
 	clicked = clicked && allowed && settings->click_pressure >= 0;
-	if (clicked != r->clicked && settings->local_haptics && settings->click_pressure >= 0) {
-		play(r, HAPTICS_CLICK);
+	if (clicked != r->clicked) {
+		r->shown = r->press; /* Steam clicks by the reported pressure: no smoothing now */
+		if (settings->local_haptics && settings->click_pressure >= 0) {
+			play(r, HAPTICS_CLICK);
+		}
 	}
 	r->clicked = clicked;
 	return (uint16_t)(fmaxf(0.0f, fminf(1.0f, press_level(r->shown, settings))) * INT16_MAX);

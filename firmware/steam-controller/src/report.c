@@ -43,15 +43,15 @@
 
 static const uint32_t left_bits[HALF_BUTTONS] = {
 	BIT_DOWN, BIT_RIGHT, BIT_LEFT, BIT_UP, BIT_LB, BIT_L3, BIT_VIEW, BIT_QUICK,
-	BIT_L4, BIT_L5, BIT_LTRIGGER,
+	BIT_L4, BIT_L5, BIT_LTRIGGER, BIT_LPAD_TOUCH, BIT_LPAD_CLICK,
 };
 static const uint32_t right_bits[HALF_BUTTONS] = {
 	BIT_A, BIT_B, BIT_X, BIT_Y, BIT_RB, BIT_R3, BIT_MENU, BIT_STEAM,
-	BIT_R4, BIT_R5, BIT_RTRIGGER,
+	BIT_R4, BIT_R5, BIT_RTRIGGER, BIT_RPAD_TOUCH, BIT_RPAD_CLICK,
 };
 static const uint32_t alone_bits[HALF_BUTTONS] = {
 	BIT_A, BIT_B, BIT_X, BIT_Y, BIT_RB, BIT_L3, BIT_MENU, BIT_STEAM,
-	BIT_R4, BIT_R5, BIT_RTRIGGER,
+	BIT_R4, BIT_R5, BIT_RTRIGGER, BIT_RPAD_TOUCH, BIT_RPAD_CLICK,
 };
 
 static int16_t settings[256];
@@ -90,16 +90,28 @@ static void start(uint8_t *report, uint8_t sequence, uint32_t time_us)
 	put32(&report[30], time_us); /* time of the motion sensor, which is not sent yet */
 }
 
+/*
+ * Steam clicks by pressure, from about 2050, and lets go below about 1300. The pressure sent stays
+ * on the right side of both, so Steam clicks exactly when the pad does.
+ */
+static uint16_t steam_pressure(const struct half *half)
+{
+	const int32_t pressure = half->pad_pressure;
+	const int32_t release = (CLICK_PRESSURE - 8) * INT16_MAX / 100;
+	const int32_t click = (CLICK_PRESSURE + 8) * INT16_MAX / 100;
+
+	if (!(half->buttons & 1u << HALF_PAD_CLICK)) {
+		return pressure < click ? pressure * 1250 / click : 1250;
+	}
+	return pressure <= release ? 2100 : 2100 + (pressure - release) * (INT16_MAX - 2100) /
+						   (INT16_MAX - release);
+}
+
 static void put_right_pad(uint8_t *report, const struct half *half)
 {
 	put16(&report[24], half->pad_x);
 	put16(&report[26], half->pad_y);
-	put16(&report[28], half->pad_pressure);
-}
-
-static uint32_t right_pad_bits(const struct half *half)
-{
-	return (half->pad_touched ? BIT_RPAD_TOUCH : 0) | (half->pad_clicked ? BIT_RPAD_CLICK : 0);
+	put16(&report[28], steam_pressure(half));
 }
 
 void report_one_player(const struct half halves[PAD_SIDES], uint8_t sequence, uint32_t time_us,
@@ -109,8 +121,7 @@ void report_one_player(const struct half halves[PAD_SIDES], uint8_t sequence, ui
 	const struct half *const right = &halves[PAD_RIGHT];
 
 	start(report, sequence, time_us);
-	put32(&report[2], bits(left, left_bits) | bits(right, right_bits) | right_pad_bits(right) |
-	      (left->pad_touched ? BIT_LPAD_TOUCH : 0) | (left->pad_clicked ? BIT_LPAD_CLICK : 0));
+	put32(&report[2], bits(left, left_bits) | bits(right, right_bits));
 	put16(&report[6], left->trigger);
 	put16(&report[8], right->trigger);
 	put16(&report[10], left->stick_x);
@@ -119,7 +130,7 @@ void report_one_player(const struct half halves[PAD_SIDES], uint8_t sequence, ui
 	put16(&report[16], right->stick_y);
 	put16(&report[18], left->pad_x);
 	put16(&report[20], left->pad_y);
-	put16(&report[22], left->pad_pressure);
+	put16(&report[22], steam_pressure(left));
 	put_right_pad(report, right);
 }
 
@@ -127,7 +138,7 @@ void report_two_players(const struct half *half, uint8_t sequence, uint32_t time
 			uint8_t report[REPORT_SIZE])
 {
 	start(report, sequence, time_us);
-	put32(&report[2], bits(half, alone_bits) | right_pad_bits(half));
+	put32(&report[2], bits(half, alone_bits));
 	put16(&report[8], half->trigger);
 	put16(&report[10], half->stick_x);
 	put16(&report[12], half->stick_y);

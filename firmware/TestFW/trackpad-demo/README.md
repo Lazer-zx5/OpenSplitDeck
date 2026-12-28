@@ -2,7 +2,7 @@
 
 Shows everything the [trackpad module](../../trackpad/README.md) does: touch, pressure, click, haptics and the cursor.
 
-1. Wiring as in `../pad-test`, plus the motor's transistor on D6 (`SteamDeckTrackPads/motor-wiring.png`), electrode A on D4 and B on D5. The mesh and the orange plate go to GND.
+1. Wiring as in `../pad-test`, plus the motor's MAX98357A amplifier on D0 to D2 (`SteamDeckTrackPads/amplifier-wiring.png`), electrode A on D4 and B on D5. The mesh and the orange plate go to GND.
 2. Double-press RST and copy `trackpad-demo.uf2` onto the drive that appears. Keep fingers off for a second after it starts.
 3. `python demo.py` (needs `pyserial`).
 

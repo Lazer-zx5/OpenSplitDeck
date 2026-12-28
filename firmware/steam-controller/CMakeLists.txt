@@ -13,4 +13,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project(steam_controller)
 
-target_sources(app PRIVATE src/main.c src/link.c src/report.c src/session.c)
+target_sources(app PRIVATE src/main.c src/link.c src/halves.c src/report.c src/session.c)

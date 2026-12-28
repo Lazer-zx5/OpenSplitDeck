@@ -23,7 +23,7 @@ struct trackpad_state {
 
 struct trackpad_settings {
 	int8_t click_pressure;  /* 0..100 % of full pressure, -1 = never clicks */
-	uint16_t tick_travel;   /* finger travel per tick, in units of x and y */
+	uint16_t tick_travel;   /* finger travel per tick, in units of x and y. 0 = no ticks */
 	bool local_haptics;     /* own ticks and clicks. Turn off while Steam sends haptics. */
 	uint16_t mouse_divisor; /* pad units per cursor step. 128 for a cursor, 1024 for a wheel. */
 	uint16_t full_press;    /* sensor change at full pressure, in 0.001 % steps. Per pad. */
@@ -49,7 +49,7 @@ struct trackpad_settings {
 int trackpad_init(enum pad_side side);
 
 /*
- * Takes one reading, about 16 ms, and plays the pad's own haptics. Call it in a loop, for both pads
+ * Takes one reading, 12 to 16 ms, and plays the pad's own haptics. Call it in a loop, for both pads
  * from the same thread: they share the SPI bus and the ADC. 0 or negative errno: then call trackpad_init() again.
  */
 int trackpad_read(enum pad_side side, struct trackpad_state *state);

@@ -14,6 +14,8 @@
 #define REPORT_SIZE  46
 #define ANSWER_MAX   45
 
+#define CLICK_PRESSURE 35 /* percent, the pad clicks 8 above and lets go 8 below */
+
 /* Buttons of one half, by place: the four are the D-pad on the left, A B X Y on the right. */
 enum half_button {
 	HALF_DOWN,
@@ -27,6 +29,8 @@ enum half_button {
 	HALF_BACK_TOP,
 	HALF_BACK_BOTTOM,
 	HALF_TRIGGER, /* trigger pulled through */
+	HALF_PAD_TOUCH,
+	HALF_PAD_CLICK,
 	HALF_BUTTONS,
 };
 
@@ -38,8 +42,6 @@ struct half {
 	int16_t pad_x;
 	int16_t pad_y;
 	uint16_t pad_pressure;
-	bool pad_touched;
-	bool pad_clicked;
 };
 
 /* One player holds both halves as one controller. */

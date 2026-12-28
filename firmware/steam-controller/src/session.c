@@ -101,6 +101,11 @@ static void build_report(struct session *session, bool with_answer, uint8_t *rep
 	reply[0] = len;
 }
 
+bool session_is_poll(const uint8_t frame[FRAME_SIZE])
+{
+	return frame[0] == 1 && frame[2] == PUCK_POLL;
+}
+
 bool session_receive(struct session *session, const uint8_t frame[FRAME_SIZE], uint32_t now_ms,
 		     uint8_t reply[FRAME_SIZE])
 {

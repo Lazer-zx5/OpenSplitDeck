@@ -93,7 +93,8 @@ int trackpad_read(enum pad_side side, struct trackpad_state *state)
 		return err;
 	}
 	elapsed_ms = k_uptime_delta(&pads[side].read_at); /* not inside MIN, which runs it twice */
-	touched = position_confirm(&pads[side].wait, seen, haptics_active(side));
+	/* Not told about haptics: with the amplifier they caused no false touch in 2000 readings */
+	touched = position_confirm(&pads[side].wait, seen, false);
 	rules_update(&pads[side].rules, &pads[side].settings, seen, touched, to_axis(x),
 		     -to_axis(y), share, (int)MIN(elapsed_ms, LONGEST_MS), state);
 	state->raw_press[0] = (int32_t)share[0];

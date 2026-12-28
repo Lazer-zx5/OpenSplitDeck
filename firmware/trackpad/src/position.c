@@ -27,6 +27,9 @@
 #define SPEED_CUTOFF 0.01f
 #define SPEED_SMOOTH 1.0f /* cutoff in Hz for the speed itself */
 
+/* Further than a finger gets between two readings, unless the next reading agrees */
+#define JUMP 200
+
 /* The longest false touch while buzzing lasted 4 readings, of 20 recorded. */
 #define MOTOR_TOUCH_READINGS 5
 #define TOUCH_READINGS       2 /* hides single bad readings */
@@ -75,6 +78,7 @@ bool position_find(struct position *p, const int32_t drop[PAD_ROWS][PAD_COLS], u
 		}
 	}
 	p->touched = drop[row][col] >= (p->touched ? RELEASE_DROP : TOUCH_DROP);
+	p->row = row;
 	if (!p->touched) {
 		return false;
 	}
@@ -106,18 +110,13 @@ void position_learn_rest(int32_t rest[PAD_ROWS][PAD_COLS], const int32_t drop[PA
 	}
 }
 
-static int middle_of(const int v[3])
-{
-	return max_int(min_int(v[0], v[1]), min_int(max_int(v[0], v[1]), v[2]));
-}
-
 /* Share of the remaining distance a low-pass filter covers in this time */
 static float follow(float cutoff, float seconds)
 {
 	return 1.0f / (1.0f + 1.0f / (2.0f * 3.14159f * cutoff * seconds));
 }
 
-/* One Euro filter behind a median of three: steady at rest, quick when the finger moves. */
+/* One Euro filter: steady at rest, quick when the finger moves. */
 void position_smooth(struct position *p, bool touched, int elapsed_ms, uint16_t *x, uint16_t *y)
 {
 	const float seconds = max_int(1, min_int(100, elapsed_ms)) / 1000.0f;
@@ -128,22 +127,19 @@ void position_smooth(struct position *p, bool touched, int elapsed_ms, uint16_t 
 		p->smoothing = false;
 		return;
 	}
+	p->held = p->smoothing && !p->held && hypotf(*x - p->last[0], *y - p->last[1]) > JUMP;
 	for (int i = 0; i < 2; i++) {
-		float middle;
+		const float now = p->held ? p->last[i] : *axis[i];
 
 		if (!p->smoothing) {
-			p->recent[i][0] = p->recent[i][1] = p->recent[i][2] = *axis[i];
-			p->last[i] = p->shown[i] = *axis[i];
+			p->last[i] = p->shown[i] = now;
 			p->speed[i] = 0.0f;
 		}
-		p->recent[i][p->next] = *axis[i];
-		middle = middle_of(p->recent[i]);
 		p->speed[i] += follow(SPEED_SMOOTH, seconds) *
-			       ((middle - p->last[i]) / seconds - p->speed[i]);
-		p->last[i] = middle;
+			       ((now - p->last[i]) / seconds - p->speed[i]);
+		p->last[i] = now;
 	}
 	p->smoothing = true;
-	p->next = (p->next + 1) % 3;
 
 	share = follow(REST_CUTOFF + SPEED_CUTOFF * hypotf(p->speed[0], p->speed[1]), seconds);
 	for (int i = 0; i < 2; i++) {

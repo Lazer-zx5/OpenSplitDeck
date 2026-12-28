@@ -128,11 +128,10 @@ static void test_steam_in_charge(void)
 static void test_players(void)
 {
 	const struct half halves[PAD_SIDES] = {
-		[PAD_LEFT] = { .buttons = 1 << HALF_DOWN | 1 << HALF_MENU, .stick_x = 100,
-			       .trigger = 200, .pad_x = -2, .pad_touched = true },
-		[PAD_RIGHT] = { .buttons = 1 << HALF_DOWN | 1 << HALF_MENU, .stick_x = 300,
-				.trigger = 400, .pad_x = 500, .pad_y = -1, .pad_pressure = 0x1234,
-				.pad_clicked = true },
+		[PAD_LEFT] = { .buttons = 1 << HALF_DOWN | 1 << HALF_MENU | 1 << HALF_PAD_TOUCH, .stick_x = 100,
+			       .trigger = 200, .pad_x = -2 },
+		[PAD_RIGHT] = { .buttons = 1 << HALF_DOWN | 1 << HALF_MENU | 1 << HALF_PAD_CLICK, .stick_x = 300,
+				.trigger = 400, .pad_x = 500, .pad_y = -1, .pad_pressure = 0x1234 },
 	};
 	uint8_t report[REPORT_SIZE];
 
@@ -143,7 +142,7 @@ static void test_players(void)
 	assert(report[6] == 200 && report[8] == (400 & 0xFF));
 	assert(report[10] == 100 && report[14] == (300 & 0xFF));
 	assert(report[18] == 0xFE && report[19] == 0xFF && report[24] == (500 & 0xFF));
-	assert(report[26] == 0xFF && report[28] == 0x34 && report[29] == 0x12);
+	assert(report[26] == 0xFF);
 
 	/* The left half alone: its D-pad is A B X Y, its pad the right one */
 	report_two_players(&halves[PAD_LEFT], 1, 0, report);
@@ -157,6 +156,26 @@ static void test_players(void)
 	assert(report[10] == (300 & 0xFF) && report[14] == 0);
 }
 
+static int sent_pressure(uint16_t pressure, bool clicked)
+{
+	const struct half half = { .buttons = clicked << HALF_PAD_CLICK, .pad_pressure = pressure };
+	uint8_t report[REPORT_SIZE];
+
+	report_two_players(&half, 1, 0, report);
+	return report[28] | report[29] << 8;
+}
+
+/* Steam clicks from about 2050 and lets go below about 1300 */
+static void test_pressure(void)
+{
+	assert(sent_pressure(0, false) == 0 && sent_pressure(INT16_MAX, true) == INT16_MAX);
+	for (int p = 0; p <= INT16_MAX; p++) {
+		assert(sent_pressure(p, false) <= 1250 && sent_pressure(p, true) >= 2100);
+		assert(p == 0 || sent_pressure(p, false) >= sent_pressure(p - 1, false));
+		assert(p == 0 || sent_pressure(p, true) >= sent_pressure(p - 1, true));
+	}
+}
+
 int main(void)
 {
 	test_meeting();
@@ -164,6 +183,7 @@ int main(void)
 	test_answers();
 	test_steam_in_charge();
 	test_players();
+	test_pressure();
 	puts("all passed");
 	return 0;
 }

@@ -1,0 +1,21 @@
+description: |
+  MAX98357A amplifier for the trackpad vibration motors, GAIN connected to Vin. Two pads on one chip
+  share the three wires: one amplifier plays the left word (SD on Vin), the other the right word.
+
+compatible: "opensplitdeck,pad-amplifier"
+
+properties:
+  i2s:
+    type: phandle
+    required: true
+    description: I2S unit for the amplifier alone. Leave it disabled, the module drives it directly.
+  bclk-gpios:
+    type: phandle-array
+    required: true
+  lrclk-gpios:
+    type: phandle-array
+    required: true
+    description: Marked LRC on most boards
+  din-gpios:
+    type: phandle-array
+    required: true

@@ -1,16 +1,17 @@
 /*
- * One controller half with a Steam Deck trackpad, seen by the puck as a 2026 Steam Controller.
+ * One controller half with a Steam Deck trackpad. Both together, or each alone, are seen by the puck
+ * as a 2026 Steam Controller, see halves.h.
  *
  * Commands over USB, one per line, used by pair.py:
  *   "status"          prints one line about the link and the settings
  *   "pair <48 hex>"   8 bytes of key, 16 bytes with the serial number of the puck
+ *   "right <16 hex>"  left half only: the key of the right one
  *   "unpair"
  *   "players 1|2"     halves together are one controller, or each half is one
  *   "turn 0..3"       how the pad is mounted, in quarter turns
  *   "u"               opens the UF2 drive without pressing RST
  */
 #include "link.h"
-#include "report.h"
 
 #include <haptics.h>
 #include <trackpad.h>
@@ -35,34 +36,45 @@
 #define FREEZE_MS  1000 /* a frozen program is restarted, which also stops the motor */
 #define UF2_REBOOT 0x57 /* tells the bootloader to open the drive */
 #define SWITCH_MS  2000 /* both buttons this long: one or two players */
+#define JOINED_READINGS 4 /* in a row, about 50 ms: the contacts bounce */
 
 /* Set with trackpad-demo on this pad and motor */
-#define FULL_PRESS 300
-#define VOLUME_DB  6
+#define FULL_PRESS 380
+#define VOLUME_DB  2
 
 static const struct device *const usb = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 static const struct device *const watchdog = DEVICE_DT_GET(DT_ALIAS(watchdog0));
 static const struct gpio_dt_spec steam_button = GPIO_DT_SPEC_GET(DT_NODELABEL(steam_button), gpios);
 static const struct gpio_dt_spec a_button = GPIO_DT_SPEC_GET(DT_NODELABEL(a_button), gpios);
+static const struct gpio_dt_spec joined = GPIO_DT_SPEC_GET(DT_NODELABEL(joined), gpios);
 static const struct gpio_dt_spec linked_led = GPIO_DT_SPEC_GET(DT_NODELABEL(led1), gpios);
 static const struct gpio_dt_spec two_led = GPIO_DT_SPEC_GET(DT_NODELABEL(led2), gpios);
 
-/* Kept in flash */
+/* Kept in flash. New members go to the end, so an older record still fits. */
 static struct {
 	uint8_t record[RECORD_SIZE]; /* all zero while not paired */
 	uint8_t two_players;
 	uint8_t quarter_turns;
-} saved = { .quarter_turns = 3 };
+	uint32_t changes;            /* of two_players, see halves.h */
+	uint8_t right_key[KEY_SIZE]; /* zero on the right half, and until the left one has it */
+} saved = { .quarter_turns = SIDE == PAD_LEFT ? 1 : 3 }; /* as in the bench holders */
 
 static char serial[14];
+static uint32_t readings; /* of the pad */
 
 RING_BUF_DECLARE(input, 256);
 
-static bool is_paired(void)
+/* NULL while it is all zero */
+static const uint8_t *key_or_null(const uint8_t *key)
 {
 	static const uint8_t none[KEY_SIZE];
 
-	return memcmp(saved.record, none, KEY_SIZE) != 0;
+	return memcmp(key, none, KEY_SIZE) != 0 ? key : NULL;
+}
+
+static void use_keys(void)
+{
+	link_set_keys(key_or_null(saved.record), key_or_null(saved.right_key));
 }
 
 static bool save(void)
@@ -80,12 +92,14 @@ static void print_status(void)
 	const struct link_counts counts = link_counts();
 
 	printk("serial %s puck %.15s link %s channel %u heard %u answered %u damaged %u players %u "
-	       "turn %u haptics %s\n",
-	       serial, is_paired() ? (const char *)&saved.record[KEY_SIZE] : "none",
+	       "turn %u haptics %s side %s other %s exchanged %u readings %u\n",
+	       serial, key_or_null(saved.record) ? (const char *)&saved.record[KEY_SIZE] : "none",
 	       link_is_off() ? "off" : link_is_up() ? "up" : "searching",
 	       counts.channel, counts.heard, counts.answered, counts.damaged,
-	       saved.two_players ? 2 : 1, saved.quarter_turns,
-	       report_local_haptics(k_uptime_get_32()) ? "own" : "steam");
+	       link_players().two ? 2 : 1, saved.quarter_turns,
+	       report_local_haptics(k_uptime_get_32()) ? "own" : "steam",
+	       SIDE == PAD_LEFT ? "left" : "right", link_has_other_half() ? "here" : "none",
+	       counts.other_half, readings);
 }
 
 static bool pair(const char *hex)
@@ -97,7 +111,20 @@ static bool pair(const char *hex)
 		return false;
 	}
 	memcpy(saved.record, record, sizeof(record));
-	link_set_key(is_paired() ? saved.record : NULL);
+	use_keys();
+	return save();
+}
+
+static bool set_right_key(const char *hex)
+{
+	uint8_t key[KEY_SIZE];
+
+	if (SIDE != PAD_LEFT || strlen(hex) != 2 * KEY_SIZE ||
+	    hex2bin(hex, strlen(hex), key, sizeof(key)) != sizeof(key)) {
+		return false;
+	}
+	memcpy(saved.right_key, key, sizeof(key));
+	use_keys();
 	return save();
 }
 
@@ -114,15 +141,19 @@ static bool obey(const char *line)
 	}
 	if (strcmp(line, "unpair") == 0) {
 		memset(saved.record, 0, sizeof(saved.record));
-		link_set_key(NULL);
+		memset(saved.right_key, 0, sizeof(saved.right_key));
+		use_keys();
 		return save();
 	}
 	if (strncmp(line, "pair ", 5) == 0) {
 		return pair(&line[5]);
 	}
+	if (strncmp(line, "right ", 6) == 0) {
+		return set_right_key(&line[6]);
+	}
 	if (sscanf(line, "players %u", &value) == 1 && IN_RANGE(value, 1, 2)) {
-		saved.two_players = value == 2;
-		return save();
+		link_change_players(value == 2);
+		return true;
 	}
 	if (sscanf(line, "turn %u", &value) == 1 && value <= 3) {
 		saved.quarter_turns = value;
@@ -181,8 +212,7 @@ static uint16_t read_buttons(void)
 		both_since = now;
 	} else if (!changed && now - both_since > SWITCH_MS) {
 		changed = true;
-		saved.two_players = !saved.two_players;
-		(void)save();
+		link_change_players(!link_players().two);
 		print_status();
 	}
 	if (!steam && !a) {
@@ -191,45 +221,61 @@ static uint16_t read_buttons(void)
 	return changed ? 0 : (steam ? BIT(HALF_STEAM) : 0) | (a ? BIT(HALF_DOWN) : 0);
 }
 
+/* Joined halves are always one controller, and stay one when they are taken apart. */
+static void check_joined(void)
+{
+	static int seen;
+
+	seen = gpio_pin_get_dt(&joined) > 0 ? MIN(seen + 1, JOINED_READINGS) : 0;
+	if (seen == JOINED_READINGS) {
+		link_change_players(false);
+	}
+}
+
+/* The number of players may also have been changed on the other half. */
+static void keep_players(void)
+{
+	const struct players players = link_players();
+
+	if (players.changes != saved.changes || players.two != (saved.two_players != 0)) {
+		saved.changes = players.changes;
+		saved.two_players = players.two;
+		(void)save();
+	}
+}
+
 static void send_state(const struct trackpad_state *pad)
 {
-	static uint8_t sequence;
 	static bool was_active;
-	const uint32_t time_us = k_ticks_to_us_floor64(k_uptime_ticks());
-	struct half halves[PAD_SIDES] = {
-		[SIDE] = {
-			.buttons = read_buttons(),
-			.pad_x = pad->x,
-			.pad_y = pad->y,
-			.pad_pressure = pad->pressure,
-			.pad_touched = pad->touched,
-			.pad_clicked = pad->clicked,
-		},
+	const struct half half = {
+		.buttons = read_buttons() | (pad->touched ? BIT(HALF_PAD_TOUCH) : 0) |
+			   (pad->clicked ? BIT(HALF_PAD_CLICK) : 0),
+		.pad_x = pad->x,
+		.pad_y = pad->y,
+		.pad_pressure = pad->pressure,
 	};
-	const bool active = pad->touched || halves[SIDE].buttons != 0;
-	uint8_t report[REPORT_SIZE];
 
-	if (link_is_off() && active && !was_active) {
+	check_joined();
+	if (link_is_off() && half.buttons != 0 && !was_active) {
 		link_wake();
 	}
-	was_active = active;
-	if (saved.two_players) {
-		report_two_players(&halves[SIDE], ++sequence, time_us, report);
-	} else {
-		report_one_player(halves, ++sequence, time_us, report);
-	}
-	link_update(report);
+	was_active = half.buttons != 0;
+	link_update(&half);
+	keep_players();
 	gpio_pin_set_dt(&linked_led, link_is_up());
-	gpio_pin_set_dt(&two_led, saved.two_players);
+	gpio_pin_set_dt(&two_led, link_players().two);
 }
 
 static int use_settings(void)
 {
 	struct trackpad_settings settings = TRACKPAD_DEFAULTS;
 
+	settings.click_pressure = CLICK_PRESSURE;
 	settings.full_press = FULL_PRESS;
 	settings.quarter_turns = saved.quarter_turns;
-	settings.local_haptics = report_local_haptics(k_uptime_get_32());
+	if (!report_local_haptics(k_uptime_get_32())) {
+		settings.tick_travel = 0; /* Steam sends the ticks, the click is always our own */
+	}
 	return trackpad_configure(SIDE, &settings);
 }
 
@@ -252,6 +298,7 @@ int main(void)
 	uart_irq_rx_enable(usb);
 	check(gpio_pin_configure_dt(&steam_button, GPIO_INPUT), "Steam button");
 	check(gpio_pin_configure_dt(&a_button, GPIO_INPUT), "A button");
+	check(gpio_pin_configure_dt(&joined, GPIO_INPUT), "joined contact");
 	check(gpio_pin_configure_dt(&linked_led, GPIO_OUTPUT_INACTIVE), "green LED");
 	check(gpio_pin_configure_dt(&two_led, GPIO_OUTPUT_INACTIVE), "blue LED");
 
@@ -260,8 +307,10 @@ int main(void)
 		 (unsigned int)(nrf_ficr_deviceid_get(NRF_FICR, 0) & 0xFFFFF));
 	check(settings_subsys_init(), "settings");
 	check(settings_load_one("controller/saved", &saved, sizeof(saved)), "settings not read");
-	check(link_init(serial), "radio");
-	link_set_key(is_paired() ? saved.record : NULL);
+	check(link_init(SIDE, serial,
+			(struct players){ .changes = saved.changes, .two = saved.two_players != 0 }),
+	      "radio");
+	use_keys();
 
 	if (wdt_install_timeout(watchdog, &cfg) < 0 || wdt_setup(watchdog, 0) != 0) {
 		printk("!no watchdog\n");
@@ -279,6 +328,7 @@ int main(void)
 				err = trackpad_read(SIDE, &pad);
 			}
 			if (err == 0) {
+				readings++;
 				send_state(&pad);
 			}
 		}

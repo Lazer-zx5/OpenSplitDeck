@@ -21,7 +21,7 @@
 #define BUSY_US   2000
 
 /*
- * Bursts of a steady high tone reach the sensor every 1.15 s for 0.1 s. Smooth weights over the
+ * A wireless charger nearby sends a steady high tone every 1.15 s for 0.1 s. Smooth weights over the
  * cycles remove it, unless a whole or half number of its waves fits a cycle. The scatter then
  * changes very slowly or flips every cycle, and another cycle time helps. Measured on the board,
  * the error stays below 30, a click is about 200.

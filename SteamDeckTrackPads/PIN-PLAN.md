@@ -13,7 +13,7 @@ A plan, not built or tested. The parts are explained in `HARDWARE-PLAN.md`. Both
 | Buttons | 11 |
 | **Everything wired directly** | **25** |
 
-With 10 buttons on a TCA9555 (16 inputs on the I2C wires, 1 interrupt wire) it is **16 of 19**. A 2-wire link between joined halves makes it **18 of 19**. A second amp and a touch chip (CAP1203) share existing wires.
+With 10 buttons on a TCA9555 (16 inputs on the I2C wires, 1 interrupt wire) it is **16 of 19**. The halves talk by radio, a contact that tells they are joined makes it **17 of 19**. A second amp and a touch chip (CAP1203) share existing wires.
 
 ## XIAO pins
 
@@ -36,17 +36,17 @@ With 10 buttons on a TCA9555 (16 inputs on the I2C wires, 1 interrupt wire) it i
 | extra pad | P1.03 | Mode button, wakes the controller | Face button / D-pad |
 | extra pad | P1.05 | Both amps on/off (SD, through resistors) | Trackpad ready |
 | extra pad | P1.07 | free | Pad click |
-| extra pad | P0.09 | Serial link to the other half | DRV2605L trigger |
-| extra pad | P0.10 | Serial link to the other half | DRV2605L enable |
+| extra pad | P0.09 | free | DRV2605L trigger |
+| extra pad | P0.10 | Joined: touches GND of the other half | DRV2605L enable |
 
-**Pressure is not in this table yet.** It needs 2 analog pins (only D0 to D5 are analog here) and one pin is free. Possible: electrodes on D3 and D4, I2C SDA to P1.07, no data ready wire (the test firmware does not use it). That fills all 19. A capacitance chip on the I2C wires would need none.
+**Pressure is not in this table yet.** It needs 2 analog pins (only D0 to D5 are analog here) and two pins are free. Possible: electrodes on D3 and D4, I2C SDA to P1.07, no data ready wire (the test firmware does not use it). That leaves one free. A capacitance chip on the I2C wires would need none.
 
 On the TCA9555: stick click, bumper, start/select, four face or D-pad buttons, P4, P5, pad click. Six inputs stay free.
 
 ## Bench version on the plain XIAO nRF52840 (11 pins)
 
-D7 to D10 pad as wired now, D4 and D5 I2C, D0 BCLK, D1 LRC, D2 DIN, D3 amp on/off, D6 button chip interrupt.
-The transistor motor circuit must come off D6 first. Sticks, trigger and data ready do not fit in this version.
+D7 to D10 pad, D4 and D5 pressure electrodes, D0 LRC, D1 BCLK, D2 DIN, D3 Steam button, D6 A button.
+The amp needs no on/off pin: it turns off when its clock stops. Sticks, trigger, I2C and data ready do not fit in this version.
 
 ## To check before drawing a PCB
 
