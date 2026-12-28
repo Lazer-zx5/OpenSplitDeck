@@ -1,7 +1,8 @@
-# Pressure test fixture, right pad (Steam Deck LCD, F7A)
+# Pressure test fixture, right and left pad (Steam Deck LCD, F7A)
 
 Holds the spring frame, its orange ground plate and the sensing PCB in line, with an adjustable gap.
-First draft, 2026-12-26. Only the test plate has been printed. On the real parts all eight holes line up and the M1.6 screws fit. The base is not printed yet.
+The right one is printed and assembled by the user (2026-12-26), without shims or washers. The left one and the 15 degree plate are printed too (user, 2026-12-27). The follow-up is the modular [bench platform](../bench-platform/README.md); `OPTIONS.md` has the case comparison and the earlier options.
+Everything below is written for the right pad. See [Left pad](#left-pad) for the differences.
 
 ![Preview](preview.png)
 
@@ -19,7 +20,10 @@ The PCB is underneath, snake side facing the plate. Its connector side faces the
 | Order | File in `bambu-p2s/` | What it is |
 |---|---|---|
 | 1 | `1-test-plate.3mf` | hole check and screw check, print this first |
-| 2 | `2-base-shims-washers-v2.3mf` | the base, all 16 shims and 6 small optional PCB washers |
+| 2 | `2-base-shims-washers-v2.3mf` | the right base, all 16 shims and 6 small optional PCB washers |
+| 3 | `3-left-base.3mf` | the left base only, marked L |
+| 6 | `6-top-plate-15deg.3mf` | joins both bases, 15 degrees between the pads |
+| - | `4-joining-bracket.3mf`, `5-front-bracket.3mf` | older ways to join them straight, not needed with the plate |
 
 1. In Bambu Studio choose the P2S with the 0.4 mm nozzle and your real plate type.
 2. File > Import > Import Configs, pick `fixture-p2s-0.4.json`. Then select the process "Pressure fixture 0.20mm P2S".
@@ -71,6 +75,68 @@ If it does not suit your filament, change `pilot` before you print the base.
 
 To change the gap later, loosen the four PCB screws and slide shims in or out from the side.
 
+## Left pad
+
+`bambu-p2s/3-left-base.3mf`, or `left-fixture-base` in `stl/` and `step/`. It is the right base mirrored, with readable text and an L. Same screws, same profile, same assembly.
+Three things swap sides: the pad cable leaves on the right, the connector's lone hole is on the right, and the tightest PCB post is to the **left** of TAIL.
+
+That the left parts are mirrored comes from iFixit's photos of an LCD Deck. The left PCB is a different part, DA0F7ASS4E0 rev E, "L". Its four holes, measured in one photo, and the shell's four posts, measured in another, both land within 0.2 mm of the mirrored right holes. The user's own left parts are not checked.
+
+Check your parts before printing: turn the printed test plate over, words down, with its three small posts hanging over the table edge. Upside down it is the left hole pattern. Do both hole checks above again.
+
+Only the mechanics are mirrored. The contacts of the left PCB are not traced, so do not assume the right pad's wiring.
+
+## Join both bases at 15 degrees
+
+![Front](preview-front.png)
+
+`bambu-p2s/6-top-plate-15deg.3mf`, or `top-plate-15deg` in `stl/` and `step/`. One flat 3 mm plate over both bases, with a window for each pad. Each base is turned 7.5 degrees, so the TAIL ends are further apart. The plate stays flat and all eight legs stand on the table. Pad centres are 66 mm apart. The bases do not change. Same profile, no supports.
+
+Around each pad the plate slopes from 3 mm down to a 0.6 mm edge, over 5 mm. Printed flat, the slope has small steps of one layer (0.2 mm high, 0.4 mm wide). For a smoother one set the layer height to 0.12 mm for this part only, or sand it. The slope cannot be wider with these screws: at 6 mm the corner screw heads would stick out.
+
+It uses the four corner holes of each base, where the metal tabs are screwed on from the back.
+
+Screws: 8 pieces **M1.6 x 4** from the front, and 8 pieces **M1.6 x 3** to replace the M1.6 x 6 of the tabs. The PCB screws stay.
+
+1. On each base, replace the tabs' M1.6 x 6 with M1.6 x 3, one at a time so that the frame stays centred. **Do not skip this**: the x 6 ends 0.5 mm from the front, the x 3 ends 3.5 mm from it. The front screws need 2.8 mm.
+2. Press each pad. It must still move freely.
+3. Lay the bases pads up, TAIL ends towards you, right pad on the right. Put the plate on, recesses facing you, TAIL at the TAIL end.
+4. Start all eight M1.6 x 4, then tighten gently in turns. Both screws in a hole hold in only 2.7 to 2.8 mm of plastic, so stop as soon as the part is held.
+5. Press both pads again. Nothing may touch the plate.
+
+The four outer screws alone hold the plate, but then the middle can lift. The inner four stop that, so use all eight.
+Without changing the bases this is the stiffest of the three ways. Printing both bases as one piece would be stiffer still.
+
+In the 3D model `angle`, `spacing`, `edge` and `slope_width` change the plate. Keep `spacing` at 66 mm or more at 15 degrees.
+
+## Older: straight front bracket
+
+`bambu-p2s/5-front-bracket.3mf`, or `front-bracket` in `stl/` and `step/`. A flat 3 mm bracket on the front, around the pads. It uses the front ends of the eight PCB screw holes, so the bases do not change. Same profile, no supports.
+
+Screws: 8 pieces **M1.6 x 4** from the front, and 8 pieces **M1.6 x 6** to replace the M1.6 x 8 of the PCBs. With the two frames this makes 16 of M1.6 x 6. Count them first.
+
+1. On each PCB, replace the M1.6 x 8 with M1.6 x 6, one at a time so that the PCB does not move. **Do not skip this**: without shims the x 8 ends 1.8 mm from the front, the x 6 ends 3.8 mm from it. The front screws need 2.8 mm.
+2. Lay the bases side by side, pads up, TAIL ends in line, right pad on the right.
+3. Put the bracket on, screw recesses facing you, TAIL at the TAIL end. It fits only one way.
+4. Start all eight M1.6 x 4, then tighten gently in turns. They hold in about 2.8 mm of plastic, so stop as soon as the bracket is held.
+5. Press both pads. They must move freely, and nothing may touch the bracket.
+
+The outer screw holes, beside the pads' corners, belong to the spring tabs. Their screws end 0.5 mm from the front, so they stay empty here.
+
+## Older: straight leg bracket
+
+`bambu-p2s/4-joining-bracket.3mf`, or `joining-bracket` in `stl/` and `step/`. It pushes onto the four inner legs. No screws, no glue, no change to the bases. Same profile, no supports.
+
+1. Lay both bases on the table, legs up, TAIL ends in line. With the legs up, the base marked L is on the **right**, so that both pad cables leave on the outside. There are 6 mm between the bases.
+2. Put the bracket on the four inner legs, words **TABLE SIDE** facing up, and push both ends down evenly until it is tight.
+3. The legs must stick out past the bracket. In the model it is 4 mm. 1 to 6 mm is fine.
+4. Turn everything over. The pads face up, the right pad is on the right.
+
+The legs are cones, so the bracket wedges on them. A radius error of 0.05 mm moves it by about 2 mm. If it is so tight that the legs do not stick out, or so loose that it touches the screws beside the legs, change "X-Y hole compensation" in Bambu Studio by 0.05 mm (plus for a wider hole) and print it again.
+Lift the pair with both hands: only the four inner legs carry the joint.
+
+In the 3D model `spacing` sets the distance between the pad centres (60 mm, the smallest useful is 56).
+
 ## Gap
 
 **gap = 2.6 mm + shims - plate height**
@@ -85,6 +151,7 @@ Plate height is from the underside of a metal tab to the top of the orange plate
 | 1.6 + 0.2 | 1.4 mm |
 
 The original gap is unknown: no CAD file or guide found gives it. Try 0.4 to 1.5 mm. A smaller gap should give a stronger signal but less travel.
+The user's right fixture works without any shims. By the formula that would need a plate height below 2.6 mm, so the measured 3 mm is probably a little too high, or the PCB holds the springs slightly pressed.
 Check the real gap from the side with a feeler gauge or stacked paper (a sheet of printer paper is about 0.1 mm).
 
 ## Measure
@@ -131,7 +198,15 @@ Checked in the model: no collisions over 0.95 mm of press travel with a 1.0 mm g
 
 Checked in Bambu Studio: the profile imports, and the test plate slices with solid walls round all three screw holes (one line, 0.55 to 0.65 mm wide, on the thin side).
 
-Not checked: any real print, slicing the base and shims, real spring force and travel, tilt when pressing a corner, the exact frame depth, screw grip in plastic, the left pad. The four PCB screws sit where the Deck has its own. No other metal is added near the electrodes.
+Checked for the left base: the same collision checks with mirrored parts, same results.
+
+Checked for the 15 degree plate: no collisions, 0.8 mm to the pads, 5.7 mm between the bases, front and tab screws 0.7 mm apart in the same hole.
+
+Checked for the straight front bracket: no collisions, 0.8 mm to the pads, front and PCB screws end about 1.0 mm apart without shims (calculated with a 1.0 mm thick PCB).
+
+Checked for the leg bracket: no collisions with either base or the parts of the right one, 3.5 mm to the metal tabs, 2.4 mm to the tab screws.
+
+Not checked: how hard the bracket holds, slicing or printing the plate, either bracket or the left base, how much load the front screws take, real spring force and travel, tilt when pressing a corner, the exact frame depth, the user's own left parts. The four PCB screws sit where the Deck has its own. No other metal is added near the electrodes.
 The tabs' small locating holes are not used. M1.6 screws do not centre the frame or the PCB, so this is done by eye during assembly.
 
 ## Sources
@@ -140,6 +215,7 @@ The tabs' small locating holes are not used. M1.6 screws do not centre the frame
 |---|---|---|
 | CAD files in this repo (OpenSplitDeck) | tab spacing, posts, opening | MIT |
 | [iFixit, Steam Deck Right Touchpad Replacement](https://www.ifixit.com/Guide/Steam+Deck+Right+Touchpad+Replacement/148981), text and 8 photos, 9.4 MB, not copied here | how the parts stack, PCB holes | not checked; check before reusing the photos |
+| [iFixit, Steam Deck Left Touchpad Replacement](https://www.ifixit.com/Guide/Steam+Deck+Left+Touchpad+Replacement/148939), 6 photos, 7.9 MB, not copied here | left side is mirrored | same |
 | [Valve, Steam Deck CAD](https://gitlab.steamos.cloud/SteamHardware/SteamDeck) (STEP, STL, PDF, dated 2022-02-02, so the LCD model) | not used | reported as Creative Commons, non-commercial; licence file not read |
 
 Valve's download page has a check against automated downloads, so the files were not fetched. News reports describe them as the outer shell only, so they probably do not contain the spring, plate or PCB.
