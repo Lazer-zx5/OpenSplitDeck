@@ -3,10 +3,10 @@
 #include <string.h>
 
 /* First payload byte, none that the puck or a controller uses */
-#define STATE  0xB1 /* left to right: players, then the half */
-#define ANSWER 0xB2 /* right to left: players */
+#define STATE  0xB1 /* left to right: players and unused time, then the half */
+#define ANSWER 0xB2 /* right to left: players and unused time */
 
-#define PLAYERS_SIZE 5
+#define PLAYERS_SIZE 7
 #define GONE_MS      200 /* its buttons are let go then */
 #define BATTERY_MS   2000 /* between two battery reports, like the controller */
 #define SELDOM       8   /* polls between two comparisons with two players, 32 ms */
@@ -131,6 +131,17 @@ bool halves_puck_frame(struct halves *halves, const uint8_t frame[FRAME_SIZE], u
 	return replies && !part;
 }
 
+uint16_t halves_unused(struct halves *halves, uint16_t own_s)
+{
+	const uint16_t other_s = halves->other_unused_s;
+
+	halves->unused_s = own_s;
+	if (halves->players.two || !halves->other_here || own_s == HALVES_SLEEP) {
+		return own_s;
+	}
+	return other_s == HALVES_SLEEP || other_s < own_s ? other_s : own_s;
+}
+
 static size_t put_players(const struct halves *halves, uint8_t type, uint8_t *frame)
 {
 	frame[0] = 1 + PLAYERS_SIZE;
@@ -138,6 +149,7 @@ static size_t put_players(const struct halves *halves, uint8_t type, uint8_t *fr
 	frame[2] = type;
 	frame[3] = halves->players.two;
 	memcpy(&frame[4], &halves->players.changes, sizeof(halves->players.changes));
+	memcpy(&frame[8], &halves->unused_s, sizeof(halves->unused_s));
 	return 3 + PLAYERS_SIZE;
 }
 
@@ -166,6 +178,7 @@ bool halves_other_frame(struct halves *halves, const uint8_t frame[FRAME_SIZE], 
 	halves->other_here = true;
 	halves->other_ms = now_ms;
 	memcpy(&players.changes, &frame[4], sizeof(players.changes));
+	memcpy(&halves->other_unused_s, &frame[8], sizeof(halves->other_unused_s));
 	newer = (int32_t)(players.changes - halves->players.changes);
 	/* Changed on both at once: the right half decides. This also ends `leaving`. */
 	if (newer > 0 || (newer == 0 && !is_right)) {

@@ -349,6 +349,34 @@ static void test_battery(void)
 	assert(slots[0].battery == 70 && slots[1].battery == 30);
 }
 
+static uint16_t unused(enum pad_side side, uint16_t own_s)
+{
+	return halves_unused(&units[side].halves, own_s);
+}
+
+static void test_sleep(void)
+{
+	start();
+	for (int side = 0; side < PAD_SIDES; side++) { /* the half used last counts for both */
+		(void)unused(side, 900);
+		(void)unused(!side, 3);
+		run(150);
+		assert(unused(side, 900) == 3 && unused(!side, 3) == 3);
+		(void)unused(side, HALVES_SLEEP);
+		run(150);
+		assert(unused(!side, 0) == HALVES_SLEEP);
+	}
+	units[PAD_LEFT].on = false;
+	run(300);
+	assert(unused(PAD_RIGHT, 7) == 7); /* gone: forgotten */
+
+	start();
+	(void)unused(PAD_LEFT, HALVES_SLEEP);
+	change(PAD_LEFT, true);
+	run(settle_ms());
+	assert(unused(PAD_RIGHT, 5) == 5); /* two controllers sleep on their own */
+}
+
 static void test_both_change_at_once(void)
 {
 	start();
@@ -440,6 +468,7 @@ int main(void)
 		test_haptics();
 		test_a_half_goes_away();
 		test_battery();
+		test_sleep();
 		test_both_change_at_once();
 		test_new_channel();
 		test_one_half_only();

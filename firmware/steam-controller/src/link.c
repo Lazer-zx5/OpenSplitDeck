@@ -11,6 +11,8 @@
 #include <zephyr/sys/util.h>
 
 #define SILENCE_MS 500 /* like the controller: then the puck is looked for again */
+#define CALL_CHANNEL 78 /* where a half that wakes up calls the sleeping one */
+#define CALL         0xB3 /* first payload byte, next to those in halves.c */
 #define SETTLE_US  15  /* the other side needs this to switch from sending to listening */
 
 /* The two addresses the radio listens to */
@@ -27,6 +29,7 @@ K_MSGQ_DEFINE(haptic_reports, sizeof(struct haptic_report), 16, 1);
 
 static struct halves halves;
 static volatile bool off;
+static bool asleep;
 static bool sending;
 static bool restart;
 static volatile bool state_due;
@@ -221,6 +224,11 @@ static void search(void)
 	follow_session();
 }
 
+static struct onoff_manager *crystal(void)
+{
+	return z_nrf_clock_control_get_onoff(CLOCK_CONTROL_NRF_SUBSYS_HF);
+}
+
 static int start_crystal(void)
 {
 	static struct onoff_client client;
@@ -228,7 +236,7 @@ static int start_crystal(void)
 	int err;
 
 	sys_notify_init_spinwait(&client.notify);
-	err = onoff_request(z_nrf_clock_control_get_onoff(CLOCK_CONTROL_NRF_SUBSYS_HF), &client);
+	err = onoff_request(crystal(), &client);
 	if (err < 0) {
 		return err;
 	}
@@ -313,6 +321,111 @@ void link_update(const struct half *half)
 	irq_unlock(lock);
 }
 
+uint16_t link_unused(uint16_t own_s)
+{
+	const unsigned int lock = irq_lock();
+	const uint16_t unused_s = halves_unused(&halves, own_s);
+
+	irq_unlock(lock);
+	return unused_s;
+}
+
+void link_turn_off(void)
+{
+	const unsigned int lock = irq_lock();
+
+	off = true;
+	follow_session(); /* stops the radio */
+	irq_unlock(lock);
+}
+
+void link_sleep(void)
+{
+	off = true;
+	asleep = true;
+	k_timer_stop(&pause);
+	irq_disable(RADIO_IRQn);
+	stop();
+	(void)onoff_release(crystal());
+}
+
+/* While asleep the radio is used without its interrupt. */
+static bool hear_call(uint32_t us)
+{
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	NRF_RADIO->PACKETPTR = (uint32_t)received;
+	NRF_RADIO->TASKS_RXEN = 1;
+	for (uint32_t waited = 0; NRF_RADIO->EVENTS_DISABLED == 0; waited += 5) {
+		if (waited >= us) {
+			stop();
+			return false;
+		}
+		k_busy_wait(5);
+	}
+	return NRF_RADIO->CRCSTATUS != 0 && received[0] == 1 && received[2] == CALL;
+}
+
+static void send_call(void)
+{
+	reply[0] = 1;
+	reply[1] = 0;
+	reply[2] = CALL;
+	NRF_RADIO->EVENTS_DISABLED = 0;
+	transmit(TO_OTHER_HALF);
+	for (int waited = 0; NRF_RADIO->EVENTS_DISABLED == 0 && waited < 1000; waited += 5) {
+		k_busy_wait(5);
+	}
+	stop();
+}
+
+/* False when the halves do not know each other. */
+static bool start_calls(void)
+{
+	const uint8_t *const key = halves_key(&halves);
+
+	if (key == NULL || start_crystal() < 0) {
+		return false;
+	}
+	NRF_RADIO->FREQUENCY = CALL_CHANNEL;
+	NRF_RADIO->BASE1 = reversed(key);
+	NRF_RADIO->PREFIX0 = __RBIT(key[4]) >> 24 << 8;
+	NRF_RADIO->RXADDRESSES = BIT(TO_OTHER_HALF);
+	return true;
+}
+
+bool link_called(void)
+{
+	bool heard = false;
+
+	if (!start_calls()) {
+		return false;
+	}
+	for (int i = 0; i < 3 && !heard; i++) {
+		heard = hear_call(700); /* longer than two calls */
+	}
+	if (heard) {
+		k_busy_wait(SETTLE_US);
+		send_call();
+	}
+	(void)onoff_release(crystal());
+	return heard;
+}
+
+bool link_call(void)
+{
+	bool heard = false;
+
+	if (!start_calls()) {
+		return true; /* nobody to wait for */
+	}
+	for (int i = 0; i < 50 && !heard; i++) {
+		send_call();
+		heard = hear_call(300);
+	}
+	(void)onoff_release(crystal());
+	return heard;
+}
+
 bool link_is_off(void)
 {
 	return off;
@@ -320,8 +433,15 @@ bool link_is_off(void)
 
 void link_wake(void)
 {
-	const unsigned int lock = irq_lock();
+	unsigned int lock;
 
+	if (asleep) {
+		asleep = false;
+		(void)start_crystal();
+		stop(); /* also forgets the interrupt of the last call */
+		irq_enable(RADIO_IRQn);
+	}
+	lock = irq_lock();
 	off = false;
 	search();
 	irq_unlock(lock);

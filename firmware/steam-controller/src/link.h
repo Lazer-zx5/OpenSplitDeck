@@ -17,9 +17,21 @@ struct players link_players(void); /* may also have been changed on the other ha
 /* The state to send from now on. Call it at least every 100 ms. */
 void link_update(const struct half *half);
 
-/* Steam can turn the controller off. It then stays silent until link_wake(). */
+/* See halves_unused(). Call it after link_update(). */
+uint16_t link_unused(uint16_t own_s);
+
+/* Steam can turn the controller off, too. It then stays silent until link_wake(). */
+void link_turn_off(void);
 bool link_is_off(void);
 void link_wake(void);
+
+/*
+ * Turned off without power for the radio until link_wake(). Meanwhile link_called() listens for
+ * about 2 ms whether the other half calls. link_call() calls it for about 20 ms. True when heard.
+ */
+void link_sleep(void);
+bool link_called(void);
+bool link_call(void);
 
 bool link_is_up(void);
 bool link_has_other_half(void);

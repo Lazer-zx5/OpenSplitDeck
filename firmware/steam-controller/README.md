@@ -43,9 +43,22 @@ Steam gets the level every 2 seconds: with one player that of the emptier half, 
 The level is estimated from the voltage, too high while charging, and means nothing without a battery.
 The board's own reading is a few percent off. Once per half: measure at BAT+ and BAT- with a meter, then
 `python pair.py battery 3814` with that number in millivolts, and the half keeps the correction.
-There is no off switch and no sleep yet.
+A half goes to sleep below 3.3 V.
 
 Both halves must run the same firmware.
+
+## Sleep
+
+As on the 2026 controller: after 15 minutes without a touch or button, when the Steam button alone is
+held for 5 seconds, or when Steam turns the controller off. Steam button and A for 2 seconds still
+change the players. The Steam button wakes it, a touch does not.
+
+- One player, joined or apart: using one half keeps both awake, and both sleep and wake together. A
+  sleeping half listens for the other one once a second. They tell each other to sleep only while the
+  puck is on: without it, turn off each half.
+- Two players: each half sleeps and wakes on its own.
+- On USB power it does not fall asleep. Turned off, only the radio stops, until the half is used again.
+  Plugging in USB wakes a sleeping half.
 
 ## Loading
 
@@ -104,7 +117,6 @@ haptics itself, and sends its state to the right one in the pause after a poll.
 
 - Without the left half the right one goes on alone. The left one's buttons are let go after 0.2 s.
 - Without the right half the left one is silent, unless there are two players.
-- When Steam has turned the controller off, touch the right half to wake it.
 
 `python pair.py turn 0` to `3` sets how the pad is mounted, in quarter turns. The start values, 3 on the
 right and 1 on the left, fit the holders in `SteamDeckTrackPads`.

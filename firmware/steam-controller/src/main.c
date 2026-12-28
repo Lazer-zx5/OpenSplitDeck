@@ -38,6 +38,11 @@
 #define FREEZE_MS  1000 /* a frozen program is restarted, which also stops the motor */
 #define UF2_REBOOT 0x57 /* tells the bootloader to open the drive */
 #define SWITCH_MS  2000 /* both buttons this long: one or two players */
+#define OFF_MS     5000 /* the Steam button alone this long: sleep, like the controller */
+#define SLEEP_AFTER_S (15 * 60) /* unused, like the controller */
+#define TELL_MS    100  /* the other half hears in this time that it has to sleep too */
+#define CALL_MS    1100 /* longer than a sleeping half waits before it listens again */
+#define EMPTY_MV   3300 /* the battery is protected from here on */
 #define BATTERY_READ_MS 2000
 #define BATTERY_EXACT 10000 /* the scale of a board that measures without error */
 #define JOINED_READINGS 4 /* in a row, about 50 ms: the contacts bounce */
@@ -69,6 +74,11 @@ static struct {
 
 static char serial[14];
 static uint32_t readings; /* of the pad */
+static bool spent;        /* the buttons count as up until both are up */
+static int64_t off_at;    /* when to turn off, 0 = not asked to */
+static int64_t used_ms;   /* when this half was used last */
+
+static K_SEM_DEFINE(steam_pressed, 0, 1);
 static int measured_mv;   /* of the battery, not corrected, 0 = not measured */
 
 RING_BUF_DECLARE(input, 256);
@@ -269,26 +279,32 @@ static void read_commands(void)
 	}
 }
 
-/* Both buttons held change the number of players. Nothing is pressed until both are up again. */
+/* Both buttons held change the number of players, the Steam button alone turns off. */
 static uint16_t read_buttons(void)
 {
 	static int64_t both_since;
-	static bool changed;
+	static int64_t steam_since;
 	const bool steam = gpio_pin_get_dt(&steam_button) > 0;
 	const bool a = gpio_pin_get_dt(&a_button) > 0;
 	const int64_t now = k_uptime_get();
 
 	if (!steam || !a) {
 		both_since = now;
-	} else if (!changed && now - both_since > SWITCH_MS) {
-		changed = true;
+	} else if (!spent && now - both_since > SWITCH_MS) {
+		spent = true;
 		link_change_players(!link_players().two);
 		print_status();
 	}
-	if (!steam && !a) {
-		changed = false;
+	if (!steam || a || spent) {
+		steam_since = now;
+	} else if (now - steam_since > OFF_MS) {
+		spent = true;
+		off_at = now + TELL_MS;
 	}
-	return changed ? 0 : (steam ? BIT(HALF_STEAM) : 0) | (a ? BIT(HALF_DOWN) : 0);
+	if (!steam && !a) {
+		spent = false;
+	}
+	return spent ? 0 : (steam ? BIT(HALF_STEAM) : 0) | (a ? BIT(HALF_DOWN) : 0);
 }
 
 /* Joined halves are always one controller, and stay one when they are taken apart. */
@@ -312,6 +328,81 @@ static void keep_players(void)
 		saved.changes = players.changes;
 		saved.two_players = players.two;
 		(void)save();
+		used_ms = k_uptime_get(); /* also for a half that was not touched for long */
+	}
+}
+
+static void steam_down(const struct device *port, struct gpio_callback *callback, uint32_t pins)
+{
+	ARG_UNUSED(port);
+	ARG_UNUSED(callback);
+	ARG_UNUSED(pins);
+	(void)gpio_pin_interrupt_configure_dt(&steam_button, GPIO_INT_DISABLE);
+	k_sem_give(&steam_pressed);
+}
+
+/* Until the Steam button of this half, USB power, or with one player the other half wakes it. */
+static void sleep_until_woken(void)
+{
+	const bool one_player = !link_players().two;
+	bool pressed = false;
+
+	link_sleep();
+	(void)trackpad_sleep(SIDE); /* the next reading wakes it */
+	gpio_pin_set_dt(&joined_led, 0);
+	gpio_pin_set_dt(&linked_led, 0);
+	gpio_pin_set_dt(&two_led, 0);
+	/* Its pull-up would cost 0.25 mA while the halves are joined */
+	(void)gpio_pin_configure(joined.port, joined.pin, GPIO_DISCONNECTED);
+	while (gpio_pin_get_dt(&steam_button) > 0) {
+		wdt_feed(watchdog, 0);
+		k_msleep(20);
+	}
+	k_msleep(20); /* the contact bounces */
+	k_sem_reset(&steam_pressed);
+	(void)gpio_pin_interrupt_configure_dt(&steam_button, GPIO_INT_LEVEL_ACTIVE);
+	for (bool listen = false; !pressed && power() == POWER_BATTERY; listen = !listen) {
+		wdt_feed(watchdog, 0);
+		if (listen && one_player && link_called()) {
+			break;
+		}
+		pressed = k_sem_take(&steam_pressed, K_MSEC(500)) == 0;
+	}
+	(void)gpio_pin_interrupt_configure_dt(&steam_button, GPIO_INT_DISABLE);
+	(void)gpio_pin_configure_dt(&joined, GPIO_INPUT);
+	if (pressed && one_player) {
+		const int64_t end = k_uptime_get() + CALL_MS;
+
+		do {
+			wdt_feed(watchdog, 0);
+		} while (!link_call() && k_uptime_get() < end);
+	}
+	wdt_feed(watchdog, 0);
+	spent = true; /* the press that woke it is not for Steam */
+	measured_mv = 0;
+	used_ms = k_uptime_get();
+	link_wake();
+}
+
+static void check_sleep(bool used)
+{
+	const bool on_battery = power() == POWER_BATTERY;
+	const int64_t now = k_uptime_get();
+	const bool empty = on_battery && IN_RANGE(battery_mv(), 2500, EMPTY_MV);
+	uint16_t unused_s;
+
+	if (used || !on_battery) {
+		used_ms = now;
+	}
+	unused_s = link_unused(off_at != 0 ? HALVES_SLEEP
+					   : MIN((now - used_ms) / 1000, HALVES_SLEEP - 1));
+	if (off_at != 0 ? now >= off_at : empty || unused_s >= SLEEP_AFTER_S) {
+		off_at = 0;
+		link_turn_off();
+	}
+	if (link_is_off() && on_battery) {
+		off_at = 0;
+		sleep_until_woken();
 	}
 }
 
@@ -340,6 +431,7 @@ static void send_state(const struct trackpad_state *pad)
 	gpio_pin_set_dt(&joined_led, is_joined);
 	gpio_pin_set_dt(&linked_led, link_is_up() && !is_joined);
 	gpio_pin_set_dt(&two_led, link_players().two);
+	check_sleep(was_active);
 }
 
 static int use_settings(void)
@@ -369,10 +461,13 @@ int main(void)
 		.flags = WDT_FLAG_RESET_SOC,
 	};
 	static const struct trackpad_state untouched;
+	static struct gpio_callback steam_callback;
 
 	uart_irq_callback_user_data_set(usb, received, NULL);
 	uart_irq_rx_enable(usb);
 	check(gpio_pin_configure_dt(&steam_button, GPIO_INPUT), "Steam button");
+	gpio_init_callback(&steam_callback, steam_down, BIT(steam_button.pin));
+	check(gpio_add_callback_dt(&steam_button, &steam_callback), "Steam button");
 	check(gpio_pin_configure_dt(&a_button, GPIO_INPUT), "A button");
 	check(gpio_pin_configure_dt(&joined, GPIO_INPUT), "joined contact");
 	check(gpio_pin_configure_dt(&charging, GPIO_INPUT), "charging");

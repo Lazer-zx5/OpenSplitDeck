@@ -32,6 +32,8 @@ struct halves {
 	uint32_t other_ms; /* when the other half was heard last */
 	uint8_t sequence;  /* of our reports */
 	uint32_t battery_ms; /* when the battery was reported last */
+	uint16_t unused_s;
+	uint16_t other_unused_s;
 	uint8_t polls;
 	bool has_own;
 	bool has_right;
@@ -53,6 +55,13 @@ bool halves_change_players(struct halves *halves, bool two);
 
 /* Takes the state of this half and forgets the other one when it is gone. Returns the same. */
 bool halves_update(struct halves *halves, const struct half *half, uint32_t now_ms);
+
+/*
+ * How long the controller is unused. Takes the time for this half. The other half counts too while
+ * both are one controller. HALVES_SLEEP from one half sends both to sleep.
+ */
+#define HALVES_SLEEP UINT16_MAX
+uint16_t halves_unused(struct halves *halves, uint16_t own_s);
 
 /*
  * A frame of the conversation. True when `reply` must be sent on the channel it came from.
