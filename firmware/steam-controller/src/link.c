@@ -49,7 +49,13 @@ static void play_reports(struct k_work *work)
 		if (report.id == 0x82 && report.len >= 3 && report.data[1] == 1 && (int8_t)report.data[2] > -7) {
 			continue;
 		}
-		(void)haptics_report(report.id, report.data, report.len); /* grip motors: none */
+		/* Steam's ping is script 12 for both grip motors. There are none, so the pads play it. */
+		if (report.id == 0x85 && report.len > 0) {
+			static const uint8_t pad_for[] = { 0, 1, 2, 0, 1, 2, 6, 2 };
+
+			report.data[0] = pad_for[report.data[0] & 7];
+		}
+		(void)haptics_report(report.id, report.data, report.len); /* rumble for the grips: left out */
 	}
 }
 

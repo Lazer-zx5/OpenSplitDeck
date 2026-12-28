@@ -79,6 +79,8 @@ Steam does not use the click bits: it clicks by pressure, from about 6 %, and an
 sliding at a higher strength, 10 to 200 ms later. So the pressure sent is bent to pass Steam's
 points exactly when the pad itself clicks and lets go, the pad plays its own click at once, and that
 late tick is left out. The pad therefore also clicks when haptics are turned off in Steam.
+
+Steam's built-in sounds for the grip motors, such as its ping, play on the pads. Game rumble is left out.
 `CLICK_PRESSURE` and `FULL_PRESS` set the point.
 
 ## One or two players
