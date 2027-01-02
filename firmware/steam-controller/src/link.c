@@ -281,9 +281,8 @@ void link_set_keys(const uint8_t *own, const uint8_t *right)
 	const unsigned int lock = irq_lock();
 
 	halves_set_keys(&halves, own, right);
-	off = false;
-	follow_session();
 	irq_unlock(lock);
+	link_wake();
 }
 
 void link_change_players(bool two)
@@ -341,6 +340,9 @@ void link_turn_off(void)
 
 void link_sleep(void)
 {
+	if (asleep) {
+		return; /* the crystal is given back only once, USB needs it too */
+	}
 	off = true;
 	asleep = true;
 	k_timer_stop(&pause);
@@ -443,6 +445,8 @@ void link_wake(void)
 	}
 	lock = irq_lock();
 	off = false;
+	/* Or the other half still hears HALVES_SLEEP until the first reading, and sleeps again */
+	(void)halves_unused(&halves, 0);
 	search();
 	irq_unlock(lock);
 }

@@ -56,8 +56,9 @@ change the players. The Steam button wakes it, a touch does not.
 - One player, joined or apart: using one half keeps both awake, and both sleep and wake together. A
   sleeping half listens for the other one once a second. They tell each other to sleep only while the
   puck is on: without it, turn off each half.
-- Two players: each half sleeps and wakes on its own.
-- On USB power it does not fall asleep. Turned off, only the radio stops, until the half is used again.
+- Two players: each half sleeps and wakes on its own. Joining them, or changing back to one player on
+  the half that is awake, wakes the other one.
+- On USB power it does not fall asleep. Turned off, only the radio stops, until either half is used again.
   Plugging in USB wakes a sleeping half.
 
 ## Loading
